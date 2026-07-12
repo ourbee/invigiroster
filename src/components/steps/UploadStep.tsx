@@ -1,45 +1,52 @@
 import { useState } from 'react';
 import { useStore } from '../../state/store';
 import { Dropzone } from '../Dropzone';
-import { parseAvailabilityWorkbook, parseMasterWorkbook } from '../../lib/parseAvailability';
+import { applyMasterToTeachers, parseAvailabilityFile, parseMasterFile } from '../../lib/parseAvailability';
 import { linesToSessions, parseSummaryPdf } from '../../lib/parseSummary';
 import { parseHallMapFile, roomsToGroups } from '../../lib/parseHallMap';
 import type { HallMapRoom } from '../../lib/parseHallMap';
-import type { Session } from '../../types';
-import { normKey, uid } from '../../lib/normalize';
+import type { Session, UploadChip, UploadKey } from '../../types';
+import { downloadAvailabilityTemplate, downloadMasterTemplate } from '../../lib/templates';
+import { uid } from '../../lib/normalize';
 
-interface BoxState {
-  file: string;
-  info: string;
-  warnings: string[];
-  error: string;
-}
-
-const emptyBox: BoxState = { file: '', info: '', warnings: [], error: '' };
+const emptyChip: UploadChip = { file: '', info: '', warnings: [], error: '' };
 
 export function UploadStep() {
   const { state, update } = useStore();
-  const [avail, setAvail] = useState<BoxState>(emptyBox);
-  const [summary, setSummary] = useState<BoxState>(emptyBox);
-  const [hallmap, setHallmap] = useState<BoxState>(emptyBox);
-  const [master, setMaster] = useState<BoxState>(emptyBox);
   const [busy, setBusy] = useState('');
+
+  // Chips live in the store (and localStorage) so navigating away and back
+  // — or reloading — keeps them visible.
+  const chip = (key: UploadKey): UploadChip => state.uploads[key] ?? emptyChip;
+  const setChip = (key: UploadKey, c: UploadChip, extra: Partial<typeof state> = {}) =>
+    update({ ...extra, uploads: { ...state.uploads, [key]: c } });
 
   // ---- 1. Availability form (required) ----
   const onAvailability = async (files: File[]) => {
     const f = files[0];
     try {
       setBusy('Reading availability form…');
-      const res = parseAvailabilityWorkbook(await f.arrayBuffer(), f.name);
-      update({ teachers: res.teachers, formDates: res.dates, assignments: [], backups: [], report: null });
-      setAvail({
-        file: f.name,
-        info: `${res.teachers.length} invigilators, ${res.dates.length} date columns.`,
-        warnings: res.warnings,
-        error: '',
-      });
+      const res = await parseAvailabilityFile(f);
+      let teachers = res.teachers;
+      const warnings = [...res.warnings];
+      // Master list already uploaded (either order works): merge it now.
+      if (state.masterRows.length) {
+        const merged = applyMasterToTeachers(teachers, state.masterRows);
+        teachers = merged.teachers;
+        warnings.push(...merged.warnings.map((w) => `Master list: ${w}`));
+      }
+      setChip(
+        'avail',
+        {
+          file: f.name,
+          info: `${res.teachers.length} invigilators, ${res.dates.length} date columns.`,
+          warnings,
+          error: '',
+        },
+        { teachers, formDates: res.dates, assignments: [], backups: [], report: null },
+      );
     } catch (e) {
-      setAvail({ ...emptyBox, file: f.name, error: e instanceof Error ? e.message : String(e) });
+      setChip('avail', { ...emptyChip, file: f.name, error: e instanceof Error ? e.message : String(e) });
     } finally {
       setBusy('');
     }
@@ -69,27 +76,30 @@ export function UploadStep() {
       } else {
         throw new Error('Upload the summary as PDF (or a photo/scan of it).');
       }
-      update({
-        sessions: res.sessions,
-        centre: {
-          ...state.centre,
-          name: state.centre.name || res.centreName,
-          code: state.centre.code || res.centreCode,
-          examName: state.centre.examName || res.examName,
-        },
-        assignments: [],
-        backups: [],
-        report: null,
-      });
       const days = new Set(res.sessions.map((s) => s.date)).size;
-      setSummary({
-        file: f.name,
-        info: `${res.sessions.length} exam sessions across ${days} days, ${res.sessions.reduce((n, s) => n + s.totalCandidates, 0)} candidate entries.`,
-        warnings: res.warnings,
-        error: '',
-      });
+      setChip(
+        'summary',
+        {
+          file: f.name,
+          info: `${res.sessions.length} exam sessions across ${days} days, ${res.sessions.reduce((n, s) => n + s.totalCandidates, 0)} candidate entries.`,
+          warnings: res.warnings,
+          error: '',
+        },
+        {
+          sessions: res.sessions,
+          centre: {
+            ...state.centre,
+            name: state.centre.name || res.centreName,
+            code: state.centre.code || res.centreCode,
+            examName: state.centre.examName || res.examName,
+          },
+          assignments: [],
+          backups: [],
+          report: null,
+        },
+      );
     } catch (e) {
-      setSummary({ ...emptyBox, file: f.name, error: e instanceof Error ? e.message : String(e) });
+      setChip('summary', { ...emptyChip, file: f.name, error: e instanceof Error ? e.message : String(e) });
     } finally {
       setBusy('');
     }
@@ -150,15 +160,18 @@ export function UploadStep() {
         }
         if (!target.totalCandidates) target.totalCandidates = roomTotal;
       }
-      update({ sessions, assignments: [], backups: [], report: null });
-      setHallmap({
-        file: files.map((f) => f.name).join(', '),
-        info: `${allRooms.length} room sheets matched${created ? `, ${created} session(s) created from HallMap data` : ''}.`,
-        warnings,
-        error: '',
-      });
+      setChip(
+        'hallmap',
+        {
+          file: files.map((f) => f.name).join(', '),
+          info: `${allRooms.length} room sheets matched${created ? `, ${created} session(s) created from HallMap data` : ''}.`,
+          warnings,
+          error: '',
+        },
+        { sessions, assignments: [], backups: [], report: null },
+      );
     } catch (e) {
-      setHallmap({ ...emptyBox, file: files.map((f) => f.name).join(', '), error: e instanceof Error ? e.message : String(e) });
+      setChip('hallmap', { ...emptyChip, file: files.map((f) => f.name).join(', '), error: e instanceof Error ? e.message : String(e) });
     } finally {
       setBusy('');
     }
@@ -169,81 +182,76 @@ export function UploadStep() {
     const f = files[0];
     try {
       setBusy('Reading master list…');
-      const rows = parseMasterWorkbook(await f.arrayBuffer());
+      const rows = await parseMasterFile(f);
       if (!rows.length) throw new Error('No rows with names found.');
-      const nk = normKey;
-      const teachers = [...state.teachers];
-      let matched = 0;
-      const missing: string[] = [];
-      for (const row of rows) {
-        const key = nk(row.name);
-        const t = teachers.find((x) => x.normKey === key);
-        if (t) {
-          matched++;
-          if (row.initials) t.initials = row.initials;
-          if (row.dept) t.dept = row.dept;
-          if (row.offDay) t.offDay = row.offDay;
-        } else {
-          missing.push(row.name);
-        }
+      if (state.teachers.length) {
+        const merged = applyMasterToTeachers(state.teachers, rows);
+        setChip(
+          'master',
+          {
+            file: f.name,
+            info: `${rows.length} teachers; ${merged.matched} matched to form respondents.`,
+            warnings: merged.warnings,
+            error: '',
+          },
+          { teachers: merged.teachers, masterRows: rows },
+        );
+      } else {
+        setChip(
+          'master',
+          {
+            file: f.name,
+            info: `${rows.length} teachers stored — they'll be merged automatically when the availability form is uploaded.`,
+            warnings: [],
+            error: '',
+          },
+          { masterRows: rows },
+        );
       }
-      update({ teachers });
-      setMaster({
-        file: f.name,
-        info: `${matched} of ${rows.length} matched to form respondents.`,
-        warnings: missing.length
-          ? [`Did not fill the form (add them manually on the Invigilators step if they should get duties): ${missing.join(', ')}`]
-          : [],
-        error: '',
-      });
     } catch (e) {
-      setMaster({ ...emptyBox, file: f.name, error: e instanceof Error ? e.message : String(e) });
+      setChip('master', { ...emptyChip, file: f.name, error: e instanceof Error ? e.message : String(e) });
     } finally {
       setBusy('');
     }
   };
 
   const boxes: {
-    key: string;
+    key: UploadKey;
     title: string;
     hint: string;
     accept: string;
-    state: BoxState;
     handler: (files: File[]) => void;
-    required?: boolean;
+    template?: () => void;
   }[] = [
     {
       key: 'avail',
       title: '1 · Availability form responses (required)',
-      hint: 'Google Form export — .xlsx or .csv with one column per exam date',
-      accept: '.xlsx,.xls,.csv',
-      state: avail,
+      hint: 'Google Form export or your own sheet — .xlsx, .csv, .pdf or .docx with one column per exam date',
+      accept: '.xlsx,.xls,.csv,.pdf,.docx',
       handler: onAvailability,
-      required: true,
+      template: downloadAvailabilityTemplate,
     },
     {
       key: 'summary',
       title: '2 · University Top Sheet Summary (recommended)',
       hint: 'PDF from the university — authoritative dates, sessions and candidate counts. Scans/photos are OCRed.',
       accept: '.pdf,.png,.jpg,.jpeg',
-      state: summary,
       handler: onSummary,
     },
     {
       key: 'hallmap',
       title: '3 · HallMap seating export (optional)',
-      hint: 'HallMap\'s Word, PDF, per-room ZIP, or JSON — enables room-wise duty tables',
+      hint: "HallMap's Word, PDF, per-room ZIP, or JSON — enables room-wise duty tables",
       accept: '.docx,.pdf,.zip,.json',
-      state: hallmap,
       handler: onHallMap,
     },
     {
       key: 'master',
       title: '4 · Master faculty list (optional)',
-      hint: 'Name / Initials / Department / Off day — .xlsx or .csv. Fills initials and flags who skipped the form.',
-      accept: '.xlsx,.xls,.csv',
-      state: master,
+      hint: 'Name / Initials / Department / Off day — .xlsx, .csv, .pdf or .docx. Fills initials & off days, flags who skipped the form.',
+      accept: '.xlsx,.xls,.csv,.pdf,.docx',
       handler: onMaster,
+      template: downloadMasterTemplate,
     },
   ];
 
@@ -255,30 +263,39 @@ export function UploadStep() {
         <h2>Upload your data</h2>
         <p className="hint">
           Only the availability form is mandatory — everything else can be added here or entered manually on the next
-          steps. Drag &amp; drop works on every box.
+          steps. Drag &amp; drop works on every box. Your own formats are fine as long as the needed columns (e.g.
+          Name, Initials, Off day) are present; extra columns are ignored.
         </p>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 12 }}>
-          {boxes.map((b) => (
-            <div key={b.key}>
-              <Dropzone title={b.title} hint={b.hint} accept={b.accept} onFiles={b.handler} busy={busy}>
-                {b.state.file && !b.state.error && (
-                  <div className="dz-file" onClick={(e) => e.stopPropagation()}>
-                    ✅ {b.state.file} — {b.state.info}
+          {boxes.map((b) => {
+            const c = chip(b.key);
+            return (
+              <div key={b.key}>
+                <Dropzone title={b.title} hint={b.hint} accept={b.accept} onFiles={b.handler} busy={busy}>
+                  {c.file && !c.error && (
+                    <div className="dz-file" onClick={(e) => e.stopPropagation()}>
+                      ✅ {c.file} — {c.info}
+                    </div>
+                  )}
+                  {c.error && (
+                    <div className="alert error" style={{ marginTop: 8 }} onClick={(e) => e.stopPropagation()}>
+                      {c.error}
+                    </div>
+                  )}
+                </Dropzone>
+                {b.template && (
+                  <div style={{ marginTop: 4, textAlign: 'right' }}>
+                    <button className="link-btn" onClick={b.template}>⬇ Blank template (.xlsx)</button>
                   </div>
                 )}
-                {b.state.error && (
-                  <div className="alert error" style={{ marginTop: 8 }} onClick={(e) => e.stopPropagation()}>
-                    {b.state.error}
+                {c.warnings.map((w, i) => (
+                  <div key={i} className="alert warn" style={{ marginTop: 6 }}>
+                    {w}
                   </div>
-                )}
-              </Dropzone>
-              {b.state.warnings.map((w, i) => (
-                <div key={i} className="alert warn" style={{ marginTop: 6 }}>
-                  {w}
-                </div>
-              ))}
-            </div>
-          ))}
+                ))}
+              </div>
+            );
+          })}
         </div>
       </div>
 
@@ -287,22 +304,23 @@ export function UploadStep() {
         <div className="field-row">
           <label>
             College / centre name
-            <input value={state.centre.name} onChange={(e) => update({ centre: { ...state.centre, name: e.target.value } })} placeholder="Rani Birla Girls' College" style={{ minWidth: 260 }} />
+            <input value={state.centre.name} onChange={(e) => update({ centre: { ...state.centre, name: e.target.value } })} placeholder="Your college name" style={{ minWidth: 260 }} />
           </label>
           <label>
             Centre code
-            <input value={state.centre.code} onChange={(e) => update({ centre: { ...state.centre, code: e.target.value } })} placeholder="033" style={{ width: 90 }} />
+            <input value={state.centre.code} onChange={(e) => update({ centre: { ...state.centre, code: e.target.value } })} placeholder="e.g. 042" style={{ width: 90 }} />
           </label>
           <label>
             Address
-            <input value={state.centre.address} onChange={(e) => update({ centre: { ...state.centre, address: e.target.value } })} placeholder="38, Shakespeare Sarani, Kolkata-17" style={{ minWidth: 280 }} />
+            <input value={state.centre.address} onChange={(e) => update({ centre: { ...state.centre, address: e.target.value } })} placeholder="Street, City – PIN" style={{ minWidth: 280 }} />
           </label>
           <label>
             Exam name
-            <input value={state.centre.examName} onChange={(e) => update({ centre: { ...state.centre, examName: e.target.value } })} placeholder="University of Calcutta B.A/B.Sc Semester II, Examination 2024 (under CCF, 2022)" style={{ minWidth: 380 }} />
+            <input value={state.centre.examName} onChange={(e) => update({ centre: { ...state.centre, examName: e.target.value } })} placeholder="e.g. University B.A./B.Sc. Semester II Examination 2026" style={{ minWidth: 380 }} />
           </label>
         </div>
         <div className="btn-row">
+          <button className="btn" onClick={() => update({ step: 'dashboard' })}>← Dashboard</button>
           <button className="btn primary" disabled={!canContinue} onClick={() => update({ step: 'people' })}>
             Continue → Invigilators {canContinue ? '' : '(upload the availability form first)'}
           </button>

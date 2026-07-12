@@ -4,6 +4,10 @@ import type { Teacher } from '../../types';
 import { WEEKDAYS, weekdayOf } from '../../types';
 import { autoInitials, cleanName, normKey, uid } from '../../lib/normalize';
 
+// Teachers sharing the same initials get their whole rows tinted with one
+// colour per clashing group ("SM" rows one colour, "PB" rows another).
+const DUP_COLOURS = ['#fde3e3', '#e0ecfd', '#e2f6e4', '#fdf2d0', '#efe3fd', '#dcf5f2', '#fde3f3', '#eef2d5'];
+
 export function PeopleStep() {
   const { state, update } = useStore();
   const [newName, setNewName] = useState('');
@@ -59,14 +63,34 @@ export function PeopleStep() {
 
   const active = state.teachers.filter((t) => !t.excluded);
 
+  const dupColour = useMemo(() => {
+    const groups = new Map<string, string[]>();
+    for (const t of state.teachers) {
+      const key = t.initials.trim().toUpperCase();
+      if (!key) continue;
+      groups.set(key, [...(groups.get(key) ?? []), t.id]);
+    }
+    const map = new Map<string, string>();
+    let i = 0;
+    for (const [, ids] of groups) {
+      if (ids.length < 2) continue;
+      const colour = DUP_COLOURS[i % DUP_COLOURS.length];
+      i++;
+      for (const id of ids) map.set(id, colour);
+    }
+    return map;
+  }, [state.teachers]);
+
   return (
     <>
       <div className="card">
         <h2>Invigilators &amp; availability</h2>
         <p className="hint">
-          Click any availability cell to flip it. <strong>Off day</strong> is a cross-check only: cells on a teacher's
-          own off day get an amber outline if marked available — fix or ignore as appropriate, nothing changes
-          automatically. Exclude someone to keep them out of the duty pool without deleting them.
+          Click any availability cell to flip it. <strong>Initials</strong> and <strong>Off day</strong> fill in
+          automatically from the master list (first choice) or the availability form — pick from the dropdown only when
+          neither had them. Off day is a cross-check only: cells on a teacher's own off day get an amber outline if
+          marked available — fix or ignore as appropriate, nothing changes automatically. Exclude someone to keep them
+          out of the duty pool without deleting them.
         </p>
 
         {state.teachers.some((t) => t.duplicatesDropped > 0) && (
@@ -84,6 +108,12 @@ export function PeopleStep() {
           <div className="alert warn">
             Available on their own off day: {offDayConflicts.map((t) => t.name).join(', ')} — check whether that is
             intended.
+          </div>
+        )}
+        {dupColour.size > 0 && (
+          <div className="alert warn">
+            Rows sharing a colour have the same initials — the roster can't tell them apart. Edit the initials or set
+            their departments (e.g. "SM (Eco)" vs "SM (History)").
           </div>
         )}
 
@@ -108,7 +138,13 @@ export function PeopleStep() {
             </thead>
             <tbody>
               {state.teachers.map((t) => (
-                <tr key={t.id} style={t.excluded ? { opacity: 0.45 } : undefined}>
+                <tr
+                  key={t.id}
+                  style={{
+                    ...(t.excluded ? { opacity: 0.45 } : undefined),
+                    ...(dupColour.has(t.id) ? { backgroundColor: dupColour.get(t.id) } : undefined),
+                  }}
+                >
                   <td>
                     <input className="cell-input" value={t.name} onChange={(e) => setTeacher(t.id, { name: e.target.value })} />
                     {t.duplicatesDropped > 0 && <span title={`${t.duplicatesDropped} earlier submission(s) replaced`}> ⟳</span>}

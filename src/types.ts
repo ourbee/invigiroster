@@ -69,6 +69,25 @@ export interface SolverReport {
   notes: string[];
 }
 
+// One row of the master faculty list — kept in state so it can be re-merged
+// whenever the availability form is (re)uploaded, in either order.
+export interface MasterRow {
+  name: string;
+  initials: string;
+  dept: string;
+  offDay: string;
+}
+
+// Upload-box chip, persisted so navigating away from Upload keeps the chips.
+export interface UploadChip {
+  file: string;
+  info: string;
+  warnings: string[];
+  error: string;
+}
+
+export type UploadKey = 'avail' | 'summary' | 'hallmap' | 'master';
+
 export interface AppState {
   centre: { name: string; address: string; code: string; examName: string };
   teachers: Teacher[];
@@ -83,11 +102,13 @@ export interface AppState {
   // Which form date-columns exist, in order — kept for the grid even when
   // a date has no exam (reconciliation display).
   formDates: DateKey[];
+  masterRows: MasterRow[];
+  uploads: Partial<Record<UploadKey, UploadChip>>;
 }
 
-export type StepId = 'upload' | 'people' | 'calendar' | 'allocate' | 'export';
+export type StepId = 'dashboard' | 'upload' | 'people' | 'calendar' | 'allocate' | 'export';
 
-export const STEP_ORDER: StepId[] = ['upload', 'people', 'calendar', 'allocate', 'export'];
+export const STEP_ORDER: StepId[] = ['dashboard', 'upload', 'people', 'calendar', 'allocate', 'export'];
 
 export const INVIGILATORS_PER = 20; // 1 invigilator per 20 students, ceil
 
@@ -125,13 +146,12 @@ export function emptyState(): AppState {
     backups: [],
     backupsPerDay: 2,
     allowDoubleSession: false,
-    signatures: [
-      { name: '', role: 'OIC' },
-      { name: '', role: 'JOIC' },
-      { name: '', role: 'JOIC' },
-    ],
+    // One OIC is mandatory; JOICs (0…n) are added by the user on Export.
+    signatures: [{ name: '', role: 'OIC' }],
     report: null,
-    step: 'upload',
+    step: 'dashboard',
     formDates: [],
+    masterRows: [],
+    uploads: {},
   };
 }

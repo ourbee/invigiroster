@@ -34,6 +34,36 @@ export function autoInitials(name: string): string {
   return words.map((w) => w[0].toUpperCase()).join('');
 }
 
+// "mon" / "MONDAY" / "Monday " → "Monday"; anything unrecognised → ''.
+const WEEKDAY_PREFIXES: [string, string][] = [
+  ['sun', 'Sunday'], ['mon', 'Monday'], ['tue', 'Tuesday'], ['wed', 'Wednesday'],
+  ['thu', 'Thursday'], ['fri', 'Friday'], ['sat', 'Saturday'],
+];
+
+export function normalizeWeekday(s: string): string {
+  const l = s.trim().toLowerCase();
+  if (!l) return '';
+  const hit = WEEKDAY_PREFIXES.find(([p]) => l.startsWith(p));
+  return hit ? hit[1] : '';
+}
+
+// Small edit distance for spelling-mismatch hints between the master list
+// and form responses ("Sunanda Mitra" vs "Sunanda Mittra").
+export function levenshtein(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (!m || !n) return Math.max(m, n);
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    for (let j = 1; j <= n; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    prev = cur;
+  }
+  return prev[n];
+}
+
 let counter = 0;
 export function uid(prefix = 'id'): string {
   counter += 1;

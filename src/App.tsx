@@ -1,6 +1,7 @@
 import { StoreProvider, useStore } from './state/store';
 import type { StepId } from './types';
 import { STEP_ORDER } from './types';
+import { DashboardStep } from './components/steps/DashboardStep';
 import { UploadStep } from './components/steps/UploadStep';
 import { PeopleStep } from './components/steps/PeopleStep';
 import { CalendarStep } from './components/steps/CalendarStep';
@@ -8,6 +9,7 @@ import { AllocateStep } from './components/steps/AllocateStep';
 import { ExportStep } from './components/steps/ExportStep';
 
 const STEPS: { id: StepId; label: string }[] = [
+  { id: 'dashboard', label: 'Dashboard' },
   { id: 'upload', label: 'Upload' },
   { id: 'people', label: 'Invigilators' },
   { id: 'calendar', label: 'Exam calendar' },
@@ -49,6 +51,7 @@ function Shell() {
         ))}
       </nav>
 
+      {step === 'dashboard' && <DashboardStep />}
       {step === 'upload' && <UploadStep />}
       {step === 'people' && <PeopleStep />}
       {step === 'calendar' && <CalendarStep />}
