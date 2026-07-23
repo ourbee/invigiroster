@@ -2,6 +2,8 @@
 
 Fair invigilation duty rosters for exam centres — the companion app to [HallMap](https://github.com/ourbee/hallmap).
 
+Live at https://ourbee.github.io/invigiroster/
+
 Everything runs locally in the browser; no data leaves the device.
 
 - **Dashboard** shows the whole process at a glance and offers blank .xlsx templates for the availability sheet and the master faculty list.
