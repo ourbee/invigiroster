@@ -1,3 +1,8 @@
+/*
+ * Copyright © 2026 Ritwik Balo. All rights reserved.
+ * https://github.com/ourbee
+ */
+
 import * as XLSX from 'xlsx';
 
 // Blank .xlsx templates downloadable from the Dashboard (and the Upload boxes).

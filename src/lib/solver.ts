@@ -1,3 +1,8 @@
+/*
+ * Copyright © 2026 Ritwik Balo. All rights reserved.
+ * https://github.com/ourbee
+ */
+
 import type { AppState, Assignment, DayBackup, DateKey, Session, SolverReport, Teacher } from '../types';
 import { dateSerial, invigilatorsNeeded, sessionSortKey } from '../types';
 

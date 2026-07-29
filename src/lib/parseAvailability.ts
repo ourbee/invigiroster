@@ -1,3 +1,8 @@
+/*
+ * Copyright © 2026 Ritwik Balo. All rights reserved.
+ * https://github.com/ourbee
+ */
+
 import type { Availability, DateKey, MasterRow, Teacher } from '../types';
 import { autoInitials, cleanName, levenshtein, normKey, normalizeWeekday, uid } from './normalize';
 import { extractGridsFromFile, gridsFromWorkbook } from './tableExtract';

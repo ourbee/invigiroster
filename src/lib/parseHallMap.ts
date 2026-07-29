@@ -1,3 +1,8 @@
+/*
+ * Copyright © 2026 Ritwik Balo. All rights reserved.
+ * https://github.com/ourbee
+ */
+
 import JSZip from 'jszip';
 import type { DateKey, RoomGroup, SessionName } from '../types';
 import { uid } from './normalize';
