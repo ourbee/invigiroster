@@ -1,3 +1,8 @@
+/*
+ * Copyright © 2026 Ritwik Balo. All rights reserved.
+ * https://github.com/ourbee
+ */
+
 import { StoreProvider, useStore } from './state/store';
 import type { StepId } from './types';
 import { STEP_ORDER } from './types';
@@ -66,6 +71,8 @@ function Shell() {
         <a href="https://github.com/ourbee" target="_blank" rel="noopener noreferrer">
           Ritwik Balo
         </a>
+        <br />
+        <span className="footer-copyright">© 2026 Ritwik Balo. All rights reserved.</span>
       </p>
     </>
   );

@@ -1,3 +1,8 @@
+/*
+ * Copyright © 2026 Ritwik Balo. All rights reserved.
+ * https://github.com/ourbee
+ */
+
 // ISO-ish date key used everywhere: "dd/mm/yyyy"
 export type DateKey = string;
 export type SessionName = 'Morning' | 'Afternoon' | 'Evening';

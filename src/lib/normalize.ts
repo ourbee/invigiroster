@@ -1,3 +1,8 @@
+/*
+ * Copyright © 2026 Ritwik Balo. All rights reserved.
+ * https://github.com/ourbee
+ */
+
 // Name hygiene for messy Google Form data: trailing spaces, ALL CAPS,
 // "Dr." prefixes, double spaces — all map to one dedupe key.
 

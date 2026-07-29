@@ -1,3 +1,8 @@
+/*
+ * Copyright © 2026 Ritwik Balo. All rights reserved.
+ * https://github.com/ourbee
+ */
+
 // OCR fallback for scanned PDFs and photos. tesseract.js is ~3MB of wasm,
 // so it is only loaded when a file actually has no text layer.
 import { renderPdfPagesToCanvases } from './pdfText';
