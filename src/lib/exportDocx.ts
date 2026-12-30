@@ -18,28 +18,11 @@ import {
   VerticalAlign,
   WidthType,
 } from 'docx';
-import type { AppState, Session, Teacher } from '../types';
+import type { AppState, Session } from '../types';
 import { dateSerial, invigilatorsNeeded, weekdayOf, sessionSortKey } from '../types';
+import { initialsDisplay } from './initials';
 
 const FONT = 'Times New Roman';
-
-// Roster shows initials; when two teachers share initials, the department
-// disambiguates, e.g. "SM (Eco)" vs "SM (History)" — as in the real sample.
-export function initialsDisplay(teachers: Teacher[]): Map<string, string> {
-  const byIni = new Map<string, Teacher[]>();
-  for (const t of teachers) {
-    const list = byIni.get(t.initials) ?? [];
-    list.push(t);
-    byIni.set(t.initials, list);
-  }
-  const out = new Map<string, string>();
-  for (const [ini, list] of byIni) {
-    for (const t of list) {
-      out.set(t.id, list.length > 1 && t.dept ? `${ini} (${t.dept})` : ini);
-    }
-  }
-  return out;
-}
 
 function run(text: string, opts: { bold?: boolean; size?: number; underline?: boolean } = {}): TextRun {
   return new TextRun({

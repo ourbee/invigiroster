@@ -3,15 +3,20 @@
  * https://github.com/ourbee
  */
 
-import type { AppState, Assignment, DayBackup, DateKey, Session, SolverReport, Teacher } from '../types';
+import type { AppState, Assignment, DayBackup, DateKey, OffDayRule, Session, SolverReport, Teacher } from '../types';
 import { dateSerial, invigilatorsNeeded, sessionSortKey } from '../types';
+import { countsAsAvailable, onOffDay, statusOn } from './availability';
 
-// Allocation rules (agreed 2026-07-12):
+// Allocation rules:
+//  - HARD: only people who said yes for the day; never anyone on leave.
 //  - HARD: never two sessions on the same day … unless allowDoubleSession
 //    (an explicit user opt-in; the solver never enables it by itself).
+//  - P-Day (weekly off day), by offDayRule: 'never' gives no duty on it;
+//    'last' (the default) only when nobody else is free; 'ignore' treats it as
+//    any other day. Until December 2026 it was only a cross-check.
 //  - SOFT: avoid consecutive CALENDAR days (05→06 is consecutive; 09→11 has
-//    a rest day so it is fine). Relaxed automatically only when a session
-//    cannot otherwise be filled (L1), and the report says so.
+//    a rest day so it is fine). Given up before a P-Day is.
+//    Every exception is listed in the report.
 //  - Fairness: duties proportional to declared availability. Each slot goes
 //    to the eligible teacher with the lowest assigned/quota ratio.
 //  - Deterministic: ties break by fewest available days first, then name.
@@ -45,13 +50,13 @@ interface Ledger {
   datesWorked: Map<string, Set<DateKey>>;
 }
 
-function buildLedger(teachers: Teacher[], sessions: Session[], locked: Assignment[]): Ledger {
+function buildLedger(teachers: Teacher[], sessions: Session[], locked: Assignment[], rule: OffDayRule): Ledger {
   const examDates = [...new Set(sessions.map((s) => s.date))];
   const totalSlots = sessions.flatMap(sessionDemand).reduce((n, d) => n + d.count, 0);
   const availCount = new Map<string, number>();
   let availSum = 0;
   for (const t of teachers) {
-    const n = examDates.filter((d) => t.availability[d] === 'yes').length;
+    const n = examDates.filter((d) => countsAsAvailable(t, d, rule)).length;
     availCount.set(t.id, n);
     availSum += n;
   }
@@ -75,26 +80,35 @@ function buildLedger(teachers: Teacher[], sessions: Session[], locked: Assignmen
   return { duties, quota, datesWorked };
 }
 
-function eligible(
-  t: Teacher,
-  session: Session,
-  ledger: Ledger,
-  assignedThisSession: Set<string>,
-  level: 0 | 1 | 2,
-  allowDouble: boolean,
-): boolean {
-  if (t.excluded) return false;
-  if (t.availability[session.date] !== 'yes') return false;
-  if (assignedThisSession.has(t.id)) return false;
-  const worked = ledger.datesWorked.get(t.id);
-  if (worked?.has(session.date) && !(level >= 2 && allowDouble)) return false;
-  if (level < 1 && worked) {
-    const serial = dateSerial(session.date);
-    for (const d of worked) {
-      if (Math.abs(dateSerial(d) - serial) === 1) return false; // consecutive calendar day
-    }
+// What may be given up to fill a slot, tried in this order.
+interface Allow {
+  consecutive: boolean;
+  offDay: boolean;
+  double: boolean;
+}
+
+function relaxations(rule: OffDayRule, allowDouble: boolean): Allow[] {
+  const anyDay = rule === 'ignore';
+  const steps = [
+    { consecutive: false, offDay: anyDay, double: false },
+    { consecutive: true, offDay: anyDay, double: false },
+  ];
+  if (rule === 'last') {
+    steps.push({ consecutive: false, offDay: true, double: false }, { consecutive: true, offDay: true, double: false });
   }
-  return true;
+  if (allowDouble) steps.push({ consecutive: true, offDay: rule !== 'never', double: true });
+  return steps;
+}
+
+const nextToWorkedDay = (ledger: Ledger, t: Teacher, date: DateKey) =>
+  [...(ledger.datesWorked.get(t.id) ?? [])].some((d) => Math.abs(dateSerial(d) - dateSerial(date)) === 1);
+
+function eligible(t: Teacher, session: Session, ledger: Ledger, assignedThisSession: Set<string>, allow: Allow): boolean {
+  if (statusOn(t, session.date) !== 'yes') return false;
+  if (assignedThisSession.has(t.id)) return false;
+  if (!allow.offDay && onOffDay(t, session.date)) return false;
+  if (!allow.double && ledger.datesWorked.get(t.id)?.has(session.date)) return false;
+  return allow.consecutive || !nextToWorkedDay(ledger, t, session.date);
 }
 
 function pick(teachers: Teacher[], ledger: Ledger): Teacher | null {
@@ -119,7 +133,7 @@ export interface SolveResult {
   report: SolverReport;
 }
 
-export function solve(state: Pick<AppState, 'teachers' | 'sessions' | 'allowDoubleSession' | 'backupsPerDay'>, lockedAssignments: Assignment[]): SolveResult {
+export function solve(state: Pick<AppState, 'teachers' | 'sessions' | 'allowDoubleSession' | 'backupsPerDay' | 'offDayRule'>, lockedAssignments: Assignment[]): SolveResult {
   const teachers = state.teachers.filter((t) => !t.excluded);
   const sessions = [...state.sessions].sort(
     (a, b) => sessionSortKey(a) - sessionSortKey(b),
@@ -128,9 +142,10 @@ export function solve(state: Pick<AppState, 'teachers' | 'sessions' | 'allowDoub
     (a) => sessions.some((s) => s.id === a.sessionId) && teachers.some((t) => t.id === a.teacherId),
   );
 
-  const ledger = buildLedger(teachers, sessions, locked);
+  const ledger = buildLedger(teachers, sessions, locked, state.offDayRule);
+  const steps = relaxations(state.offDayRule, state.allowDoubleSession);
   const assignments: Assignment[] = [...locked];
-  const report: SolverReport = { relaxationUsed: 0, shortfalls: [], notes: [] };
+  const report: SolverReport = { shortfalls: [], notes: [] };
 
   for (const session of sessions) {
     const assignedThisSession = new Set(locked.filter((a) => a.sessionId === session.id).map((a) => a.teacherId));
@@ -139,23 +154,19 @@ export function solve(state: Pick<AppState, 'teachers' | 'sessions' | 'allowDoub
       let got = demand.count - need;
       while (need > 0) {
         let chosen: Teacher | null = null;
-        let usedLevel: 0 | 1 | 2 = 0;
-        for (const level of [0, 1, 2] as const) {
-          if (level === 2 && !state.allowDoubleSession) break;
-          const pool = teachers.filter((t) => eligible(t, session, ledger, assignedThisSession, level, state.allowDoubleSession));
-          chosen = pick(pool, ledger);
-          if (chosen) {
-            usedLevel = level;
-            break;
-          }
+        for (const allow of steps) {
+          chosen = pick(teachers.filter((t) => eligible(t, session, ledger, assignedThisSession, allow)), ledger);
+          if (chosen) break;
         }
         if (!chosen) break;
-        if (usedLevel > report.relaxationUsed) report.relaxationUsed = usedLevel;
-        if (usedLevel === 1) {
-          report.notes.push(`${chosen.name}: consecutive-day duty accepted on ${session.date} (${session.session}) — no rested teacher was free.`);
+        const when = `${session.date} (${session.session})`;
+        if (ledger.datesWorked.get(chosen.id)?.has(session.date)) {
+          report.notes.push(`${chosen.name}: two sessions on ${session.date}, which you allowed.`);
+        } else if (nextToWorkedDay(ledger, chosen, session.date)) {
+          report.notes.push(`${chosen.name}: consecutive-day duty on ${when}; no rested teacher was free.`);
         }
-        if (usedLevel === 2) {
-          report.notes.push(`${chosen.name}: DOUBLE SESSION on ${session.date} — you enabled this relaxation.`);
+        if (state.offDayRule === 'last' && onOffDay(chosen, session.date)) {
+          report.notes.push(`${chosen.name}: duty on own P-Day, ${when}; nobody else was free.`);
         }
         assignments.push({ sessionId: session.id, roomId: demand.roomId, teacherId: chosen.id, locked: false });
         assignedThisSession.add(chosen.id);
@@ -172,11 +183,16 @@ export function solve(state: Pick<AppState, 'teachers' | 'sessions' | 'allowDoub
     }
   }
 
-  if (report.shortfalls.length && !state.allowDoubleSession) {
-    report.notes.push('Suggestion: enable "allow double sessions" (or add teachers / adjust availability) and re-run.');
+  if (report.shortfalls.length) {
+    const ways = [
+      !state.allowDoubleSession && 'allow two sessions a day',
+      state.offDayRule === 'never' && 'allow duties on P-Days as a last resort',
+      'add invigilators or change their availability',
+    ].filter(Boolean);
+    report.notes.push(`To fill the gaps: ${ways.join(', or ')}. Then allocate again.`);
   }
 
-  // Backups: PER DAY, at least backupsPerDay, more when the pool allows.
+  // Backups: PER DAY, as many as backupsPerDay asks for.
   // Eligible = available that day and assigned to NEITHER session that day,
   // so a backup can step into Morning or Afternoon. Backups do not count
   // toward fairness unless promoted (done at review, which converts them
@@ -195,17 +211,21 @@ export function solve(state: Pick<AppState, 'teachers' | 'sessions' | 'allowDoub
   for (const date of [...new Set(sessions.map((s) => s.date))].sort((a, b) => dateSerial(a) - dateSerial(b))) {
     const working = workingByDate.get(date) ?? new Set();
     const pool = teachers
-      .filter((t) => t.availability[date] === 'yes' && !working.has(t.id))
+      .filter((t) => statusOn(t, date) === 'yes' && !working.has(t.id))
+      .filter((t) => state.offDayRule !== 'never' || !onOffDay(t, date))
       .sort((a, b) => {
+        // Someone on their P-Day is asked last.
+        const off = state.offDayRule === 'last' ? Number(onOffDay(a, date)) - Number(onOffDay(b, date)) : 0;
+        if (off) return off;
         const la = (ledger.duties.get(a.id) ?? 0) + (backupCounts.get(a.id) ?? 0) * 0.5;
         const lb = (ledger.duties.get(b.id) ?? 0) + (backupCounts.get(b.id) ?? 0) * 0.5;
         return la - lb || a.name.localeCompare(b.name);
       });
-    const take = Math.min(pool.length, Math.max(state.backupsPerDay, 2));
+    const take = Math.min(pool.length, Math.max(state.backupsPerDay, 0));
     const ids = pool.slice(0, take).map((t) => t.id);
     ids.forEach((id) => backupCounts.set(id, (backupCounts.get(id) ?? 0) + 1));
-    if (ids.length < 2) {
-      report.notes.push(`Only ${ids.length} backup(s) possible on ${date} — everyone else available is already on duty.`);
+    if (ids.length < state.backupsPerDay) {
+      report.notes.push(`Only ${ids.length} of ${state.backupsPerDay} backups found for ${date}; everyone else who is free is already on duty.`);
     }
     backups.push({ date, teacherIds: ids });
   }
@@ -214,15 +234,17 @@ export function solve(state: Pick<AppState, 'teachers' | 'sessions' | 'allowDoub
 }
 
 // Duty counts for the fairness table at review.
-export function dutyTable(state: Pick<AppState, 'teachers' | 'sessions' | 'assignments'>) {
+export function dutyTable(state: Pick<AppState, 'teachers' | 'sessions' | 'assignments' | 'offDayRule'>) {
   const examDates = [...new Set(state.sessions.map((s) => s.date))];
   const current = pruneAssignments(state.assignments, state.sessions);
+  const dateOf = new Map(state.sessions.map((s) => [s.id, s.date]));
   return state.teachers
     .filter((t) => !t.excluded)
     .map((t) => {
-      const duties = current.filter((a) => a.teacherId === t.id).length;
-      const availableDays = examDates.filter((d) => t.availability[d] === 'yes').length;
-      return { teacher: t, duties, availableDays };
+      const own = current.filter((a) => a.teacherId === t.id);
+      const availableDays = examDates.filter((d) => countsAsAvailable(t, d, state.offDayRule)).length;
+      const offDayDuties = own.filter((a) => onOffDay(t, dateOf.get(a.sessionId) ?? '')).length;
+      return { teacher: t, duties: own.length, availableDays, offDayDuties };
     })
     .sort((a, b) => b.duties - a.duties || a.teacher.name.localeCompare(b.teacher.name));
 }

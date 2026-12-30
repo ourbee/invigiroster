@@ -4,7 +4,7 @@
  */
 
 import type { DateKey, SessionName, Session, SubjectEntry } from '../types';
-import { uid } from './normalize';
+import { newSession } from './merge';
 
 export interface SummaryParseResult {
   sessions: Session[];
@@ -123,16 +123,9 @@ export function linesToSessions(lines: string[]): SummaryParseResult {
   const sessions: Session[] = [...map.values()]
     .sort((a, b) => sortKey(a) - sortKey(b))
     .map((e) => ({
-      id: uid('s'),
-      date: e.date,
-      session: e.session,
-      courseLabel: '',
-      timing: e.session === 'Morning' ? '10 A.M. – 1 P.M.' : '2 P.M. – 5 P.M.',
-      reportingTime: e.session === 'Morning' ? '9:30 A.M.' : '1:30 P.M.',
+      ...newSession(e.date, e.session),
       subjects: e.subjects,
       totalCandidates: e.subjects.reduce((n, s) => n + s.count, 0),
-      rooms: [],
-      roomsFromHallMap: false,
     }));
 
   return { sessions, centreName, centreCode, examName, warnings };

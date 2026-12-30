@@ -16,6 +16,7 @@ export function ExportStep() {
   const roster = useMemo(() => currentRoster(state), [state]);
   const [withBackups, setWithBackups] = useState(false);
   const [busy, setBusy] = useState('');
+  const [failed, setFailed] = useState('');
 
   // signatures[0] is the mandatory OIC; the rest are JOICs (0…n, user-added).
   const sigs = state.signatures.length ? state.signatures : [{ name: '', role: 'OIC' }];
@@ -31,6 +32,7 @@ export function ExportStep() {
 
   const dl = async (kind: 'roster' | 'backups' | 'slips') => {
     setBusy('Building Word document…');
+    setFailed('');
     try {
       if (kind === 'roster') {
         saveAs(await buildRosterDocx(roster, withBackups), `${fileBase}${withBackups ? '-with-backups' : ''}.docx`);
@@ -39,6 +41,8 @@ export function ExportStep() {
       } else {
         saveAs(await buildSlipsDocx(roster), `${fileBase}-person-wise.docx`);
       }
+    } catch (e) {
+      setFailed(`That file could not be made: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setBusy('');
     }
@@ -49,91 +53,92 @@ export function ExportStep() {
   const shortfall = checked && staffing.shortfalls.length > 0;
   const problems = checked && staffing.problems.length > 0;
 
+  const hasDuties = roster.assignments.length > 0;
+  const hasBackups = roster.backups.some((b) => b.teacherIds.length > 0);
+
   return (
     <>
       <div className="card">
         <h2>Export</h2>
-        {shortfall && (
-          <div className="alert error">
-            Some sessions are short-staffed, so the roster will have gaps. Go back to Allocate and fill them first.
-          </div>
-        )}
+        {!hasDuties && <div className="alert warn">No duties have been given yet. Go to the Allocate step first.</div>}
+        {shortfall && <div className="alert error">Some sessions do not have enough people, so the roster will have gaps. See Allocate.</div>}
         {problems && (
           <div className="alert error">
             Some duties need checking: {staffing.problems.slice(0, 3).join(' ')}
-            {staffing.problems.length > 3 ? ` And ${staffing.problems.length - 3} more.` : ''} See the Allocate step.
+            {staffing.problems.length > 3 ? ` And ${staffing.problems.length - 3} more.` : ''} See Allocate.
           </div>
         )}
-        <p className="hint">
-          The roster prints one page per date + session in the college's standard format. Room numbers left blank on
-          the calendar step stay blank in the document for manual fill-in (in Word or on paper).
-        </p>
+        {hasDuties && !oic.name.trim() && (
+          <div className="alert warn">The OIC's name is missing from the signature block below.</div>
+        )}
+        {failed && <div className="alert error">{failed}</div>}
 
-        <h3>Signature block</h3>
-        <p className="hint">
-          One OIC is mandatory. Add as many JOICs as your college uses — none is fine too. The Principal's signature
-          space is always added as the last column.
-        </p>
-        <div className="field-row">
-          <label>
-            OIC (required)
-            <input value={oic.name} onChange={(e) => setSig(0, { name: e.target.value })} placeholder="Name" />
-            <input value={oic.role} onChange={(e) => setSig(0, { role: e.target.value })} placeholder="Role (e.g. OIC SEM 2)" style={{ marginTop: 4 }} />
-          </label>
-          {joics.map((s, i) => (
-            <label key={i}>
-              JOIC {joics.length > 1 ? i + 1 : ''}
-              <input value={s.name} onChange={(e) => setSig(i + 1, { name: e.target.value })} placeholder="Name" />
-              <span style={{ display: 'flex', gap: 4, marginTop: 4 }}>
-                <input value={s.role} onChange={(e) => setSig(i + 1, { role: e.target.value })} placeholder="Role (e.g. JOIC SEM 2)" />
-                <button className="btn small danger" title="Remove this JOIC" onClick={() => removeJoic(i + 1)}>✕</button>
-              </span>
-            </label>
-          ))}
-          <label>
-            &nbsp;
-            <button className="btn" onClick={addJoic}>＋ Add JOIC</button>
-          </label>
-        </div>
-
-        <h3 style={{ marginTop: 14 }}>Duty roster</h3>
+        <h3>Duty roster</h3>
+        <p className="hint">One page per session, in the college's format. Blank room numbers stay blank, to fill in by hand.</p>
         <div className="btn-row">
-          <div className="radio-group">
-            <button className={!withBackups ? 'on' : ''} onClick={() => setWithBackups(false)}>
-              Invigilators only
-            </button>
-            <button className={withBackups ? 'on' : ''} onClick={() => setWithBackups(true)}>
-              Invigilators + backups
-            </button>
-          </div>
           <button className="btn primary" onClick={() => void dl('roster')} disabled={!!busy || state.sessions.length === 0}>
-            ⬇ Duty roster (.docx)
+            ⬇ Duty roster (Word)
           </button>
-        </div>
-
-        <h3 style={{ marginTop: 14 }}>Companion documents</h3>
-        <p className="hint">
-          The Excel versions are a name × exam-date grid: a ✓ on each duty day and a Total column at the end.
-        </p>
-        <div className="btn-row">
-          <button className="btn" onClick={() => void dl('backups')} disabled={!!busy || roster.backups.length === 0}>
-            ⬇ Backup list, day-wise (.docx)
-          </button>
-          <button className="btn" onClick={() => downloadBackupsXlsx(roster, fileBase)} disabled={!!busy || roster.backups.length === 0}>
-            ⬇ Backup list (.xlsx)
-          </button>
-          <button className="btn" onClick={() => void dl('slips')} disabled={!!busy || roster.assignments.length === 0}>
-            ⬇ Person-wise duty summary (.docx)
-          </button>
-          <button className="btn" onClick={() => downloadDutySummaryXlsx(roster, fileBase)} disabled={!!busy || roster.assignments.length === 0}>
-            ⬇ Person-wise duty summary (.xlsx)
-          </button>
+          <label className="checkbox-line">
+            <input type="checkbox" checked={withBackups} onChange={(e) => setWithBackups(e.target.checked)} />
+            Print the backups on it too
+          </label>
           {busy && <span className="progress-note">{busy}</span>}
         </div>
 
-        <div className="btn-row" style={{ marginTop: 12 }}>
-          <button className="btn" onClick={() => update({ step: 'allocate' })}>← Back to Allocate</button>
+        <h3 style={{ marginTop: 20 }}>Other lists</h3>
+        <div className="grid-scroll">
+          <table className="data">
+            <tbody>
+              <tr>
+                <td>
+                  <strong>Each person's duties</strong>
+                </td>
+                <td>
+                  <button className="link-btn" onClick={() => void dl('slips')} disabled={!!busy || !hasDuties}>⬇ Word</button>
+                </td>
+                <td>
+                  <button className="link-btn" onClick={() => downloadDutySummaryXlsx(roster, fileBase)} disabled={!!busy || !hasDuties}>⬇ Excel (names × dates)</button>
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <strong>Backups, day by day</strong>
+                </td>
+                <td>
+                  <button className="link-btn" onClick={() => void dl('backups')} disabled={!!busy || !hasBackups}>⬇ Word</button>
+                </td>
+                <td>
+                  <button className="link-btn" onClick={() => downloadBackupsXlsx(roster, fileBase)} disabled={!!busy || !hasBackups}>⬇ Excel (names × dates)</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
+      </div>
+
+      <div className="card">
+        <h2>Signatures</h2>
+        <p className="hint">Printed at the foot of the roster, with space for the Principal last.</p>
+        {sigs.map((s, i) => (
+          <div className="field-row" key={i}>
+            <label>
+              {i === 0 ? 'OIC (required)' : `JOIC${joics.length > 1 ? ` ${i}` : ''}`}
+              <input value={s.name} onChange={(e) => setSig(i, { name: e.target.value })} placeholder="Name" style={{ width: 240 }} />
+            </label>
+            <label>
+              Role as printed
+              <input value={s.role} onChange={(e) => setSig(i, { role: e.target.value })} placeholder={i === 0 ? 'e.g. OIC SEM 2' : 'e.g. JOIC SEM 2'} />
+            </label>
+            {i > 0 && (
+              <label>
+                &nbsp;
+                <button className="btn danger" onClick={() => removeJoic(i)}>Remove</button>
+              </label>
+            )}
+          </div>
+        ))}
+        <button className="btn" onClick={addJoic}>+ Add a JOIC</button>
       </div>
     </>
   );

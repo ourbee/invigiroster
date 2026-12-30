@@ -9,10 +9,37 @@ import JSZip from 'jszip';
 // Every people-list upload (availability form, master faculty list) is reduced
 // to plain string grids first, so .xlsx/.csv/.docx/.pdf all feed one parser.
 
+// A real workbook starts with one of these signatures; a CSV is plain text.
+const isWorkbook = (b: Uint8Array) => (b[0] === 0x50 && b[1] === 0x4b) || (b[0] === 0xd0 && b[1] === 0xcf);
+
+// Excel shows a date cell in whatever style the sheet uses, often month first.
+// Read the date itself and write it the one way the app reads dates.
+function writeDatesPlainly(ws: XLSX.WorkSheet, date1904: boolean): void {
+  for (const key of Object.keys(ws)) {
+    const cell = ws[key] as XLSX.CellObject;
+    if (key[0] === '!' || cell.t !== 'n') continue;
+    // A date format uses d, m or y outside quoted text and [colour] tags.
+    if (!/[dmy]/i.test(String(cell.z ?? '').replace(/"[^"]*"|\[[^\]]*\]|\\./g, ''))) continue;
+    const days = (cell.v as number) + (date1904 ? 1462 : 0);
+    if (days < 18264) continue; // before 1950: a time of day, or not a date
+    const d = new Date(Math.round((days - 25569) * 86400) * 1000);
+    const two = (n: number) => String(n).padStart(2, '0');
+    const time = [d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds()];
+    cell.w = `${two(d.getUTCDate())}/${two(d.getUTCMonth() + 1)}/${d.getUTCFullYear()}${time.some(Boolean) ? ` ${time.map(two).join(':')}` : ''}`;
+  }
+}
+
 export function gridsFromWorkbook(data: ArrayBuffer): string[][][] {
-  const wb = XLSX.read(data, { type: 'array', cellDates: false });
+  const bytes = new Uint8Array(data);
+  const text = isWorkbook(bytes) ? '' : new TextDecoder().decode(bytes).replace(/^\uFEFF/, '');
+  // CSV cells stay as typed: 05/09/2026 must not be taken for the 9th of May.
+  const wb =
+    text && !text.trimStart().startsWith('<')
+      ? XLSX.read(text, { type: 'string', raw: true })
+      : XLSX.read(data, { type: 'array', cellNF: true });
   const grids: string[][][] = [];
   for (const name of wb.SheetNames) {
+    writeDatesPlainly(wb.Sheets[name], Boolean(wb.Workbook?.WBProps?.date1904));
     const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, defval: '', raw: false });
     const grid = rows.map((r) => r.map((c) => String(c ?? '').trim()));
     if (grid.some((r) => r.some((c) => c))) grids.push(grid);

@@ -6,7 +6,7 @@
 import * as XLSX from 'xlsx';
 import type { AppState, DateKey, Teacher } from '../types';
 import { dateSerial, weekdayOf } from '../types';
-import { initialsDisplay } from './exportDocx';
+import { initialsDisplay } from './initials';
 
 // Matrix layout requested by the college: invigilator names down the rows,
 // exam dates across the columns, a tick on assigned days, Total at the end.

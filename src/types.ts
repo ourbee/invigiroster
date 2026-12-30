@@ -7,7 +7,17 @@
 export type DateKey = string;
 export type SessionName = 'Morning' | 'Afternoon' | 'Evening';
 
-export type Availability = 'yes' | 'no' | 'unknown';
+// 'unknown' = not answered, or an answer that could not be read. Only 'yes'
+// gets duties.
+export type Availability = 'yes' | 'no' | 'leave' | 'unknown';
+
+export interface LeaveRange {
+  from: DateKey;
+  to: DateKey;
+}
+
+// Duties on someone's own P-Day (weekly off day).
+export type OffDayRule = 'never' | 'last' | 'ignore';
 
 export interface Teacher {
   id: string;
@@ -15,8 +25,9 @@ export interface Teacher {
   normKey: string; // normalization key used for dedupe
   initials: string; // e.g. "SM (Eco)" — editable
   dept: string;
-  offDay: string; // weekday name or '' — cross-check only, never auto-applied
+  offDay: string; // P-Day: weekday name or ''; see OffDayRule
   availability: Record<DateKey, Availability>;
+  leaves?: LeaveRange[]; // periods; they apply to any exam date inside them
   // Provenance for the review screen
   source: 'form' | 'master' | 'manual';
   duplicatesDropped: number; // earlier form submissions replaced by latest
@@ -69,7 +80,6 @@ export interface SignatureLine {
 }
 
 export interface SolverReport {
-  relaxationUsed: 0 | 1 | 2; // 0 none, 1 consecutive days allowed, 2 double sessions allowed
   shortfalls: { sessionId: string; needed: number; got: number }[];
   notes: string[];
 }
@@ -100,7 +110,8 @@ export interface AppState {
   assignments: Assignment[];
   backups: DayBackup[];
   backupsPerDay: number;
-  allowDoubleSession: boolean; // L2 — opt-in checkbox only, never automatic
+  allowDoubleSession: boolean; // opt-in checkbox only, never automatic
+  offDayRule: OffDayRule;
   signatures: SignatureLine[];
   report: SolverReport | null;
   step: StepId;
@@ -142,6 +153,12 @@ export function dateSerial(d: DateKey): number {
   return Date.UTC(+m[3], +m[2] - 1, +m[1]) / 86400000;
 }
 
+export function dateFromSerial(serial: number): DateKey {
+  const d = new Date(serial * 86400000);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${two(d.getUTCDate())}/${two(d.getUTCMonth() + 1)}/${d.getUTCFullYear()}`;
+}
+
 export function emptyState(): AppState {
   return {
     centre: { name: '', address: '', code: '', examName: '' },
@@ -151,6 +168,7 @@ export function emptyState(): AppState {
     backups: [],
     backupsPerDay: 2,
     allowDoubleSession: false,
+    offDayRule: 'last',
     // One OIC is mandatory; JOICs (0…n) are added by the user on Export.
     signatures: [{ name: '', role: 'OIC' }],
     report: null,

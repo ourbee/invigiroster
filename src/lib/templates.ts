@@ -16,7 +16,7 @@ function readMeSheet(lines: string[]): XLSX.WorkSheet {
 }
 
 export function downloadAvailabilityTemplate(): void {
-  const headers = ['Name', 'Initials', 'Off day', '[DD/MM/YYYY (Day)]', '[DD/MM/YYYY (Day)]', '[DD/MM/YYYY (Day)]'];
+  const headers = ['Name', 'Initials', 'P-Day', '[DD/MM/YYYY (Day)]', '[DD/MM/YYYY (Day)]', '[DD/MM/YYYY (Day)]'];
   const ws = XLSX.utils.aoa_to_sheet([headers]);
   ws['!cols'] = [{ wch: 28 }, { wch: 10 }, { wch: 12 }, { wch: 20 }, { wch: 20 }, { wch: 20 }];
   const wb = XLSX.utils.book_new();
@@ -27,10 +27,10 @@ export function downloadAvailabilityTemplate(): void {
       'InvigiRoster — Teacher availability template',
       '',
       'How to fill:',
-      '1. One row per teacher. Name is required; Initials and Off day are optional (initials are guessed from the name if blank).',
+      '1. One row per teacher. Name is required; Initials and P-Day are optional (initials are guessed from the name if blank).',
       '2. Replace each "[DD/MM/YYYY (Day)]" header with a real exam date, e.g. [05/09/2026 (Saturday)]. Add or delete date columns as needed.',
-      '3. In each date cell, write Yes if the teacher is available, No (or leave blank) if not.',
-      '4. Off day is the weekday the teacher does not come to college, e.g. Monday.',
+      '3. In each date cell, write Yes if the teacher is free, No (or leave blank) if not, or Leave (CL, medical leave…) if on leave.',
+      '4. P-Day is the weekly off day: the weekday the teacher does not come to college, e.g. Monday.',
       '',
       'A Google Form response export works too — this template is only for collecting the data by hand.',
     ]),
@@ -40,7 +40,7 @@ export function downloadAvailabilityTemplate(): void {
 }
 
 export function downloadMasterTemplate(): void {
-  const ws = XLSX.utils.aoa_to_sheet([['Name', 'Initials', 'Department', 'Off day']]);
+  const ws = XLSX.utils.aoa_to_sheet([['Name', 'Initials', 'Department', 'P-Day']]);
   ws['!cols'] = [{ wch: 28 }, { wch: 10 }, { wch: 18 }, { wch: 12 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Faculty list');
@@ -52,9 +52,9 @@ export function downloadMasterTemplate(): void {
       'How to fill:',
       '1. One row per teacher in the college. Name is required; the other columns are optional but recommended.',
       '2. Initials are what print on the duty roster, e.g. RB for Rishav Bhowmick. If blank, initials are guessed from the name.',
-      '3. Off day is the weekday the teacher does not come to college, e.g. Monday.',
+      '3. P-Day is the weekly off day: the weekday the teacher does not come to college, e.g. Monday.',
       '',
-      'Upload this on the Upload step: it fills initials, departments and off days automatically,',
+      'Upload this on the Upload step: it fills initials, departments and P-Days automatically,',
       'flags teachers who did not fill the availability form, and catches spelling mismatches.',
     ]),
     'ReadMe',

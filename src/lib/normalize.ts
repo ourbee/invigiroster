@@ -6,10 +6,14 @@
 // Name hygiene for messy Google Form data: trailing spaces, ALL CAPS,
 // "Dr." prefixes, double spaces — all map to one dedupe key.
 
+// Only a whole word at the start is a title: the "Mr" of "Mrinal" is not.
+const TITLES = /^(?:(?:dr|prof|professor|mr|mrs|ms|smt|shri|sri)(?:\.\s*|\s+))+/i;
+
 export function normKey(name: string): string {
   return name
     .toLowerCase()
-    .replace(/\b(dr|prof|mr|mrs|ms|smt|shri)\.?\s*/g, '')
+    .trim()
+    .replace(TITLES, '')
     .replace(/[^a-z\s]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -33,7 +37,8 @@ export function cleanName(name: string): string {
 // caller only when two teachers collide, e.g. "SM (Eco)".
 export function autoInitials(name: string): string {
   const words = name
-    .replace(/\b(dr|prof|mr|mrs|ms|smt|shri)\.?\s*/gi, '')
+    .trim()
+    .replace(TITLES, '')
     .split(/\s+/)
     .filter(Boolean);
   return words.map((w) => w[0].toUpperCase()).join('');
@@ -48,7 +53,8 @@ const WEEKDAY_PREFIXES: [string, string][] = [
 export function normalizeWeekday(s: string): string {
   const l = s.trim().toLowerCase();
   if (!l) return '';
-  const hit = WEEKDAY_PREFIXES.find(([p]) => l.startsWith(p));
+  const found = l.match(/\b(sun|mon|tue|wed|thu|fri|sat)/);
+  const hit = found && WEEKDAY_PREFIXES.find(([p]) => p === found[1]);
   return hit ? hit[1] : '';
 }
 

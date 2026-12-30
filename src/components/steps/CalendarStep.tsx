@@ -7,223 +7,270 @@ import { useState } from 'react';
 import { useStore } from '../../state/store';
 import type { RoomGroup, Session, SessionName } from '../../types';
 import { invigilatorsNeeded, weekdayOf, sessionSortKey } from '../../types';
+import { fromInputDate, toInputDate } from '../../lib/dates';
+import { defaultTimes, newSession } from '../../lib/merge';
 import { uid } from '../../lib/normalize';
+import { sessionDemand } from '../../lib/solver';
+import { calendarProblems } from '../../lib/staffing';
+import { FoldRow } from '../FoldRow';
 
 const SESSION_NAMES: SessionName[] = ['Morning', 'Afternoon', 'Evening'];
 
 export function CalendarStep() {
   const { state, update } = useStore();
   const [newDate, setNewDate] = useState('');
+  const [newPart, setNewPart] = useState<SessionName | ''>('');
+  const [openId, setOpenId] = useState('');
 
-  const sessions = [...state.sessions].sort(
-    (a, b) => sessionSortKey(a) - sessionSortKey(b),
-  );
+  const sessions = [...state.sessions].sort((a, b) => sessionSortKey(a) - sessionSortKey(b));
 
   const setSession = (id: string, patch: Partial<Session>) =>
     update({ sessions: state.sessions.map((s) => (s.id === id ? { ...s, ...patch } : s)), report: null });
 
-  const setRoom = (s: Session, roomId: string, patch: Partial<RoomGroup>) =>
-    setSession(s.id, { rooms: s.rooms.map((r) => (r.id === roomId ? { ...r, ...patch } : r)) });
-
+  // The first session of the day still free on that date.
+  const addDate = fromInputDate(newDate);
+  const taken = new Set(state.sessions.filter((s) => s.date === addDate).map((s) => s.session));
+  const part = newPart || (SESSION_NAMES.find((n) => !taken.has(n)) ?? 'Morning');
   const addSession = () => {
-    const m = newDate.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
-    if (!m) return;
-    const date = `${m[1].padStart(2, '0')}/${m[2].padStart(2, '0')}/${m[3]}`;
+    const s = newSession(addDate, part);
+    update({ sessions: [...state.sessions, s], report: null });
+    setOpenId(s.id);
+    setNewDate('');
+    setNewPart('');
+  };
+
+  const removeSession = (s: Session) => {
+    if (!window.confirm(`Remove ${s.date} ${s.session.toLowerCase()} and its duties?`)) return;
     update({
-      sessions: [
-        ...state.sessions,
-        {
-          id: uid('s'),
-          date,
-          session: 'Morning',
-          courseLabel: '',
-          timing: '10 A.M. – 1 P.M.',
-          reportingTime: '9:30 A.M.',
-          subjects: [],
-          totalCandidates: 0,
-          rooms: [],
-          roomsFromHallMap: false,
-        },
-      ],
+      sessions: state.sessions.filter((x) => x.id !== s.id),
+      assignments: state.assignments.filter((a) => a.sessionId !== s.id),
       report: null,
     });
-    setNewDate('');
   };
 
-  // Manual-verification layer: subject-wise counts vs the entered total, and
-  // room totals vs the session total, are all surfaced here.
-  const warningsFor = (s: Session): string[] => {
-    const w: string[] = [];
-    const subjTotal = s.subjects.reduce((n, x) => n + x.count, 0);
-    if (s.subjects.length && subjTotal !== s.totalCandidates) {
-      w.push(`Subject-wise counts add to ${subjTotal}, but session total is ${s.totalCandidates}.`);
-    }
-    if (s.rooms.length) {
-      const roomTotal = s.rooms.reduce((n, r) => n + r.strength, 0);
-      if (roomTotal !== s.totalCandidates) {
-        w.push(`Rooms add to ${roomTotal}, but session total is ${s.totalCandidates}.`);
-      }
-    }
-    if (state.formDates.length && !state.formDates.includes(s.date)) {
-      w.push('This date was not on the availability form — check the Invigilators grid for it.');
-    }
-    return w;
-  };
-
-  const demand = (s: Session) =>
-    s.rooms.length
-      ? s.rooms.reduce((n, r) => n + invigilatorsNeeded(r.strength), 0)
-      : invigilatorsNeeded(s.totalCandidates || 0);
+  const total = sessions.reduce((n, s) => n + needed(s), 0);
 
   return (
-    <>
-      <div className="card">
-        <h2>Exam calendar — verify before allocating</h2>
-        <p className="hint">
-          This is the review gate: confirm each date, session, candidate count and (if HallMap data is loaded) room
-          split. The <strong>Course</strong>, <strong>timing</strong> and <strong>reporting time</strong> fields print
-          on the roster header. Without room data the app estimates invigilators as ⌈total ÷ 20⌉ and suggests a pool
-          instead of room-wise duties.
+    <div className="card">
+      <h2>Exam calendar</h2>
+      <p className="hint">
+        Check the dates and the number of candidates. Open a session to change it, or to fill in the course and times
+        printed on the roster.
+      </p>
+
+      {sessions.length === 0 && (
+        <div className="alert warn">No sessions yet. Upload the exam summary or HallMap rooms, or add dates below.</div>
+      )}
+      {calendarProblems(state.sessions).map((p) => (
+        <div key={p} className="alert error">{p}</div>
+      ))}
+
+      {sessions.map((s) => (
+        <SessionRow
+          key={s.id}
+          session={s}
+          startOpen={s.id === openId}
+          asked={!state.formDates.length || state.formDates.includes(s.date)}
+          onChange={(patch) => setSession(s.id, patch)}
+          onRemove={() => removeSession(s)}
+        />
+      ))}
+      {sessions.length > 0 && (
+        <p className="muted" style={{ margin: '12px 0' }}>
+          {sessions.length} sessions on {new Set(sessions.map((s) => s.date)).size} days, {total} duties in all.
         </p>
+      )}
 
-        {sessions.length === 0 && (
-          <div className="alert warn">No sessions yet — upload a summary sheet / HallMap file, or add dates manually below.</div>
-        )}
-
-        {sessions.map((s) => (
-          <div className="session-block" key={s.id}>
-            <h3>
-              {s.date} ({weekdayOf(s.date)}) — {s.session}
-              <span className={`pill ${s.rooms.length ? 'green' : 'amber'}`}>
-                {s.rooms.length ? `${s.rooms.length} rooms (HallMap)` : 'no room data — pool mode'}
-              </span>
-              <span className="pill blue">{demand(s)} invigilators needed</span>
-              <span className="spacer" style={{ flex: 1 }} />
-              <button
-                className="btn small"
-                onClick={() => {
-                  if (confirm(`Remove ${s.date} ${s.session}?`))
-                    update({
-                      sessions: state.sessions.filter((x) => x.id !== s.id),
-                      assignments: state.assignments.filter((a) => a.sessionId !== s.id),
-                      report: null,
-                    });
-                }}
-              >
-                Remove
-              </button>
-            </h3>
-
-            {warningsFor(s).map((w, i) => (
-              <div key={i} className="alert warn">{w}</div>
+      <div className="field-row" style={{ marginTop: 16 }}>
+        <label>
+          Add a session
+          <input type="date" value={newDate} onChange={(e) => setNewDate(e.target.value)} />
+        </label>
+        <label>
+          &nbsp;
+          <select aria-label="Session" value={part} onChange={(e) => setNewPart(e.target.value as SessionName)}>
+            {SESSION_NAMES.map((x) => (
+              <option key={x}>{x}</option>
             ))}
-
-            <div className="field-row">
-              <label>
-                Date (dd/mm/yyyy)
-                <input value={s.date} onChange={(e) => setSession(s.id, { date: e.target.value })} style={{ width: 110 }} />
-              </label>
-              <label>
-                Session
-                <select value={s.session} onChange={(e) => setSession(s.id, { session: e.target.value as SessionName })}>
-                  {SESSION_NAMES.map((x) => (
-                    <option key={x}>{x}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Course (header line)
-                <input value={s.courseLabel} onChange={(e) => setSession(s.id, { courseLabel: e.target.value })} placeholder="MN-1 (MINOR)" style={{ width: 150 }} />
-              </label>
-              <label>
-                Timing
-                <input value={s.timing} onChange={(e) => setSession(s.id, { timing: e.target.value })} style={{ width: 140 }} />
-              </label>
-              <label>
-                Reporting time
-                <input value={s.reportingTime} onChange={(e) => setSession(s.id, { reportingTime: e.target.value })} style={{ width: 100 }} />
-              </label>
-              <label>
-                Total candidates
-                <input
-                  type="number"
-                  value={s.totalCandidates || ''}
-                  onChange={(e) => setSession(s.id, { totalCandidates: parseInt(e.target.value, 10) || 0 })}
-                  style={{ width: 90 }}
-                />
-              </label>
-            </div>
-
-            {s.subjects.length > 0 && (
-              <p className="hint" style={{ marginBottom: 6 }}>
-                Subjects (from summary sheet):{' '}
-                {s.subjects.map((x) => `${x.code} ${x.family !== '?' ? `[${x.family}] ` : ''}(${x.count})`).join(', ')}
-              </p>
-            )}
-
-            {s.rooms.map((r) => (
-              <div className="room-line" key={r.id}>
-                <div className="meta">
-                  Room{' '}
-                  <input value={r.roomNo} onChange={(e) => setRoom(s, r.id, { roomNo: e.target.value })} placeholder="(blank = fill by hand)" style={{ width: 130, padding: '3px 6px', border: '1px solid var(--border)', borderRadius: 6 }} />
-                </div>
-                <div className="meta">
-                  Strength{' '}
-                  <input
-                    type="number"
-                    value={r.strength || ''}
-                    onChange={(e) => setRoom(s, r.id, { strength: parseInt(e.target.value, 10) || 0 })}
-                    style={{ width: 70, padding: '3px 6px', border: '1px solid var(--border)', borderRadius: 6 }}
-                  />{' '}
-                  → <strong>{invigilatorsNeeded(r.strength)} invigilator(s)</strong>
-                </div>
-                <div className="meta" style={{ flex: 1 }}>
-                  Subjects{' '}
-                  <input
-                    value={r.subjects.join('; ')}
-                    onChange={(e) => setRoom(s, r.id, { subjects: e.target.value.split(';').map((x) => x.trim()).filter(Boolean) })}
-                    placeholder="MPLS (08); MEGN (09)"
-                    style={{ width: '75%', padding: '3px 6px', border: '1px solid var(--border)', borderRadius: 6 }}
-                  />
-                </div>
-                <button className="btn small" onClick={() => setSession(s.id, { rooms: s.rooms.filter((x) => x.id !== r.id) })}>
-                  ✕
-                </button>
-              </div>
-            ))}
-            <div className="btn-row" style={{ marginTop: 6 }}>
-              <button
-                className="btn small"
-                onClick={() =>
-                  setSession(s.id, { rooms: [...s.rooms, { id: uid('r'), roomNo: '', strength: 0, subjects: [] }] })
-                }
-              >
-                + Add room group
-              </button>
-            </div>
-          </div>
-        ))}
-
-        <div className="btn-row">
-          <input
-            value={newDate}
-            onChange={(e) => setNewDate(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && addSession()}
-            placeholder="Add session — date dd/mm/yyyy"
-            style={{ padding: '7px 10px', border: '1px solid var(--border)', borderRadius: 8, font: 'inherit', width: 220 }}
-          />
-          <button className="btn" onClick={addSession} disabled={!/^\d{1,2}[/.-]\d{1,2}[/.-]\d{4}$/.test(newDate)}>
-            + Add session
+          </select>
+        </label>
+        <label>
+          &nbsp;
+          <button className="btn" onClick={addSession} disabled={!addDate}>
+            + Add
           </button>
-        </div>
-
-        <div className="btn-row" style={{ marginTop: 10 }}>
-          <button className="btn" onClick={() => update({ step: 'people' })}>← Back</button>
-          <button className="btn primary" onClick={() => update({ step: 'allocate' })} disabled={sessions.length === 0}>
-            Continue → Allocate
-          </button>
-        </div>
+        </label>
       </div>
-    </>
+    </div>
+  );
+}
+
+const needed = (s: Session) => sessionDemand(s).reduce((n, d) => n + d.count, 0);
+
+function SessionRow({
+  session: s,
+  startOpen,
+  asked,
+  onChange,
+  onRemove,
+}: {
+  session: Session;
+  startOpen: boolean;
+  asked: boolean;
+  onChange: (patch: Partial<Session>) => void;
+  onRemove: () => void;
+}) {
+  const setRoom = (roomId: string, patch: Partial<RoomGroup>) =>
+    onChange({ rooms: s.rooms.map((r) => (r.id === roomId ? { ...r, ...patch } : r)) });
+
+  // A new part of the day brings its usual times, unless they were typed in.
+  const setPart = (session: SessionName) => {
+    const usual = defaultTimes(s.session);
+    const untouched = s.timing === usual.timing && s.reportingTime === usual.reportingTime;
+    onChange({ session, ...(untouched ? defaultTimes(session) : {}) });
+  };
+
+  const subjectTotal = s.subjects.reduce((n, x) => n + x.count, 0);
+  const roomTotal = s.rooms.reduce((n, r) => n + r.strength, 0);
+  const toCheck = [
+    !s.totalCandidates && !roomTotal && 'No number of candidates yet; one invigilator is assumed.',
+    s.subjects.length > 0 &&
+      subjectTotal !== s.totalCandidates &&
+      `The subjects add up to ${subjectTotal}, but the total is ${s.totalCandidates}.`,
+    s.rooms.length > 0 &&
+      roomTotal !== s.totalCandidates &&
+      `The rooms add up to ${roomTotal}, but the total is ${s.totalCandidates}.`,
+    !asked && 'The availability form did not ask about this date. Check who is free on the Invigilators step.',
+  ].filter((x): x is string => Boolean(x));
+
+  return (
+    <FoldRow className="row" startOpen={startOpen} summary={<>
+        <strong>{s.date || 'No date'}</strong>
+        <span>
+          {weekdayOf(s.date).slice(0, 3)}, {s.session.toLowerCase()}
+        </span>
+        {s.courseLabel && <span className="muted">{s.courseLabel}</span>}
+        {toCheck.length > 0 && <span className="pill amber">Check</span>}
+        <span className="end">
+          {s.totalCandidates} candidates{s.rooms.length ? `, ${s.rooms.length} rooms` : ''} → {needed(s)} invigilator
+          {needed(s) === 1 ? '' : 's'}
+        </span>
+      </>}>
+
+      {toCheck.map((w) => (
+        <div key={w} className="alert warn">{w}</div>
+      ))}
+
+      <div className="field-row">
+        <label>
+          Date
+          <input type="date" value={toInputDate(s.date)} onChange={(e) => onChange({ date: fromInputDate(e.target.value) })} />
+        </label>
+        <label>
+          Session
+          <select value={s.session} onChange={(e) => setPart(e.target.value as SessionName)}>
+            {SESSION_NAMES.map((x) => (
+              <option key={x}>{x}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Candidates
+          <input
+            type="number"
+            min={0}
+            value={s.totalCandidates || ''}
+            onChange={(e) => onChange({ totalCandidates: parseInt(e.target.value, 10) || 0 })}
+            style={{ width: 90 }}
+          />
+        </label>
+        <label>
+          Course
+          <input value={s.courseLabel} onChange={(e) => onChange({ courseLabel: e.target.value })} placeholder="MN-1 (MINOR)" style={{ width: 150 }} />
+        </label>
+        <label>
+          Exam time
+          <input value={s.timing} onChange={(e) => onChange({ timing: e.target.value })} style={{ width: 150 }} />
+        </label>
+        <label>
+          Reporting time
+          <input value={s.reportingTime} onChange={(e) => onChange({ reportingTime: e.target.value })} style={{ width: 105 }} />
+        </label>
+      </div>
+
+      {s.subjects.length > 0 && (
+        <p className="hint" style={{ marginBottom: 8 }}>
+          {s.subjects.map((x) => `${x.code}${x.family !== '?' ? ` ${x.family}` : ''} (${x.count})`).join(', ')}
+        </p>
+      )}
+
+      {s.rooms.length > 0 ? (
+        <div className="grid-scroll">
+          <table className="data">
+            <thead>
+              <tr>
+                <th>Room</th>
+                <th>Students</th>
+                <th>Subjects</th>
+                <th>Invigilators</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {s.rooms.map((r) => (
+                <tr key={r.id}>
+                  <td>
+                    <input className="cell-input" style={{ width: 100 }} aria-label="Room" value={r.roomNo} placeholder="blank" onChange={(e) => setRoom(r.id, { roomNo: e.target.value })} />
+                  </td>
+                  <td>
+                    <input className="cell-input" style={{ width: 70 }} aria-label="Students" type="number" min={0} value={r.strength || ''} onChange={(e) => setRoom(r.id, { strength: parseInt(e.target.value, 10) || 0 })} />
+                  </td>
+                  <td style={{ width: '60%' }}>
+                    <SubjectsInput room={r} onChange={(subjects) => setRoom(r.id, { subjects })} />
+                  </td>
+                  <td>{invigilatorsNeeded(r.strength)}</td>
+                  <td>
+                    <button className="btn small danger" aria-label={`Remove room ${r.roomNo}`} onClick={() => onChange({ rooms: s.rooms.filter((x) => x.id !== r.id) })}>
+                      ✕
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="muted">No rooms: duties are given for the session as a whole.</p>
+      )}
+      <div className="btn-row" style={{ marginTop: 8 }}>
+        <button
+          className="btn small"
+          onClick={() => onChange({ rooms: [...s.rooms, { id: uid('r'), roomNo: '', strength: 0, subjects: [] }] })}
+        >
+          + Add a room
+        </button>
+        <button className="btn small danger" onClick={onRemove}>
+          Remove this session
+        </button>
+      </div>
+    </FoldRow>
+  );
+}
+
+// Split into subjects only once typing is done, so a ";" can be typed.
+function SubjectsInput({ room, onChange }: { room: RoomGroup; onChange: (subjects: string[]) => void }) {
+  const [text, setText] = useState<string | null>(null);
+  return (
+    <input
+      className="cell-input"
+      aria-label="Subjects"
+      placeholder="MPLS (08); MEGN (09)"
+      value={text ?? room.subjects.join('; ')}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={() => {
+        if (text !== null) onChange(text.split(';').map((x) => x.trim()).filter(Boolean));
+        setText(null);
+      }}
+    />
   );
 }

@@ -23,6 +23,11 @@ export function Dropzone({ title, hint, accept, onFiles, busy, compact, children
 
   return (
     <div
+      role="button"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && e.target === e.currentTarget) inputRef.current?.click();
+      }}
       className={`dropzone${over ? ' over' : ''}${compact ? ' compact' : ''}`}
       onClick={() => inputRef.current?.click()}
       onDragOver={(e) => {
