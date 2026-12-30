@@ -8,6 +8,7 @@ import { useStore } from '../../state/store';
 import type { Session } from '../../types';
 import { weekdayOf, sessionSortKey } from '../../types';
 import { dutyTable, sessionDemand, solve } from '../../lib/solver';
+import { checkStaffing, currentRoster } from '../../lib/staffing';
 import { initialsDisplay } from '../../lib/exportDocx';
 
 export function AllocateStep() {
@@ -20,8 +21,10 @@ export function AllocateStep() {
     [state.sessions],
   );
 
+  const roster = useMemo(() => currentRoster(state), [state]);
+
   const runSolve = (keepLocked: boolean) => {
-    const locked = keepLocked ? state.assignments.filter((a) => a.locked) : [];
+    const locked = keepLocked ? roster.assignments.filter((a) => a.locked) : [];
     const res = solve(state, locked);
     update({ assignments: res.assignments, backups: res.backups, report: res.report });
   };
@@ -50,13 +53,16 @@ export function AllocateStep() {
     });
   };
 
-  const assignedIn = (sessionId: string) => new Set(state.assignments.filter((a) => a.sessionId === sessionId).map((a) => a.teacherId));
+  const assignedIn = (sessionId: string) => new Set(roster.assignments.filter((a) => a.sessionId === sessionId).map((a) => a.teacherId));
 
   const candidatesFor = (s: Session) =>
     state.teachers.filter((t) => !t.excluded && t.availability[s.date] === 'yes' && !assignedIn(s.id).has(t.id));
 
-  const table = useMemo(() => dutyTable(state), [state]);
-  const solved = state.assignments.length > 0;
+  const table = useMemo(() => dutyTable(roster), [roster]);
+  const staffing = useMemo(() => checkStaffing(roster), [roster]);
+  const solved = roster.assignments.length > 0;
+  // A solve that could place nobody still has a shortfall to report.
+  const checked = solved || state.report !== null;
   const sessionsById = useMemo(() => new Map(sessions.map((s) => [s.id, s])), [sessions]);
 
   return (
@@ -99,32 +105,39 @@ export function AllocateStep() {
           </button>
         </div>
 
-        {state.report && (
+        {checked && staffing.shortfalls.length > 0 && (
+          <div className="alert error" style={{ marginTop: 10 }}>
+            <strong>Shortfall — this roster is incomplete.</strong>
+            <ul style={{ margin: '6px 0 0 18px' }}>
+              {staffing.shortfalls.map((sf) => {
+                const s = sessionsById.get(sf.sessionId);
+                return (
+                  <li key={sf.sessionId}>
+                    {s ? `${s.date} (${s.session})` : sf.sessionId}: need {sf.needed}, filled {sf.got}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+        {solved && staffing.problems.length > 0 && (
+          <div className="alert error" style={{ marginTop: 10 }}>
+            <strong>Check these duties.</strong> Remove them below, or unlock them and re-solve.
+            <ul style={{ margin: '6px 0 0 18px' }}>
+              {staffing.problems.map((p, i) => (
+                <li key={i}>{p}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {solved && staffing.shortfalls.length === 0 && staffing.problems.length === 0 && (
+          <div className="alert" style={{ marginTop: 10, background: 'var(--green-soft)', color: 'var(--green)' }}>
+            All sessions fully staffed
+          </div>
+        )}
+        {state.report && state.report.notes.length > 0 && (
           <>
-            {state.report.shortfalls.length > 0 ? (
-              <div className="alert error" style={{ marginTop: 10 }}>
-                <strong>Shortfall — this roster is incomplete.</strong>
-                <ul style={{ margin: '6px 0 0 18px' }}>
-                  {state.report.shortfalls.map((sf, i) => {
-                    const s = sessionsById.get(sf.sessionId);
-                    return (
-                      <li key={i}>
-                        {s ? `${s.date} (${s.session})` : sf.sessionId}: need {sf.needed}, filled {sf.got}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            ) : (
-              <div className="alert" style={{ marginTop: 10, background: 'var(--green-soft)', color: 'var(--green)' }}>
-                All sessions fully staffed
-                {state.report.relaxationUsed === 0
-                  ? ' — no relaxation needed (no consecutive days, no double sessions).'
-                  : state.report.relaxationUsed === 1
-                    ? ' — some consecutive-day duties were unavoidable (listed below).'
-                    : ' — double sessions were used (you enabled them).'}
-              </div>
-            )}
+            <p className="hint" style={{ margin: '10px 0 0' }}>Notes from the last solve (before any changes you made by hand):</p>
             {state.report.notes.map((n, i) => (
               <div key={i} className="alert warn" style={{ marginTop: 6 }}>
                 {n}
@@ -149,7 +162,7 @@ export function AllocateStep() {
               </h3>
               {demands.map((d) => {
                 const room = roomById.get(d.roomId);
-                const here = state.assignments.filter((a) => a.sessionId === s.id && a.roomId === d.roomId);
+                const here = roster.assignments.filter((a) => a.sessionId === s.id && a.roomId === d.roomId);
                 const short = d.count - here.length;
                 return (
                   <div className="room-line" key={d.roomId || 'pool'}>
@@ -224,7 +237,7 @@ export function AllocateStep() {
                     <td className="c">
                       <strong>{row.duties}</strong>
                     </td>
-                    <td className="c">{state.backups.filter((b) => b.teacherIds.includes(row.teacher.id)).length}</td>
+                    <td className="c">{roster.backups.filter((b) => b.teacherIds.includes(row.teacher.id)).length}</td>
                   </tr>
                 ))}
               </tbody>

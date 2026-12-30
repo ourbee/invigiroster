@@ -30,6 +30,15 @@ export function sessionDemand(s: Session): SlotDemand[] {
   return [{ sessionId: s.id, roomId: '', count: invigilatorsNeeded(s.totalCandidates || 0) }];
 }
 
+// A duty belongs to a session and one of its room groups ('' = the session
+// pool). Once either is gone the duty is gone too; left behind, it still
+// counted in the fairness table.
+export function pruneAssignments(assignments: Assignment[], sessions: Session[]): Assignment[] {
+  const slots = new Set(sessions.flatMap(sessionDemand).map((d) => `${d.sessionId}|${d.roomId}`));
+  const kept = assignments.filter((a) => slots.has(`${a.sessionId}|${a.roomId}`));
+  return kept.length === assignments.length ? assignments : kept;
+}
+
 interface Ledger {
   duties: Map<string, number>;
   quota: Map<string, number>;
@@ -207,10 +216,11 @@ export function solve(state: Pick<AppState, 'teachers' | 'sessions' | 'allowDoub
 // Duty counts for the fairness table at review.
 export function dutyTable(state: Pick<AppState, 'teachers' | 'sessions' | 'assignments'>) {
   const examDates = [...new Set(state.sessions.map((s) => s.date))];
+  const current = pruneAssignments(state.assignments, state.sessions);
   return state.teachers
     .filter((t) => !t.excluded)
     .map((t) => {
-      const duties = state.assignments.filter((a) => a.teacherId === t.id).length;
+      const duties = current.filter((a) => a.teacherId === t.id).length;
       const availableDays = examDates.filter((d) => t.availability[d] === 'yes').length;
       return { teacher: t, duties, availableDays };
     })

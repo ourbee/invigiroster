@@ -3,14 +3,17 @@
  * https://github.com/ourbee
  */
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { saveAs } from 'file-saver';
 import { useStore } from '../../state/store';
 import { buildBackupsDocx, buildRosterDocx, buildSlipsDocx } from '../../lib/exportDocx';
+import { checkStaffing, currentRoster } from '../../lib/staffing';
 import { downloadBackupsXlsx, downloadDutySummaryXlsx } from '../../lib/exportXlsx';
 
 export function ExportStep() {
   const { state, update } = useStore();
+  // Documents are built from the roster as it stands, never from leftovers.
+  const roster = useMemo(() => currentRoster(state), [state]);
   const [withBackups, setWithBackups] = useState(false);
   const [busy, setBusy] = useState('');
 
@@ -30,18 +33,21 @@ export function ExportStep() {
     setBusy('Building Word document…');
     try {
       if (kind === 'roster') {
-        saveAs(await buildRosterDocx(state, withBackups), `${fileBase}${withBackups ? '-with-backups' : ''}.docx`);
+        saveAs(await buildRosterDocx(roster, withBackups), `${fileBase}${withBackups ? '-with-backups' : ''}.docx`);
       } else if (kind === 'backups') {
-        saveAs(await buildBackupsDocx(state), `${fileBase}-backups.docx`);
+        saveAs(await buildBackupsDocx(roster), `${fileBase}-backups.docx`);
       } else {
-        saveAs(await buildSlipsDocx(state), `${fileBase}-person-wise.docx`);
+        saveAs(await buildSlipsDocx(roster), `${fileBase}-person-wise.docx`);
       }
     } finally {
       setBusy('');
     }
   };
 
-  const shortfall = (state.report?.shortfalls.length ?? 0) > 0;
+  const staffing = checkStaffing(roster);
+  const checked = roster.assignments.length > 0 || state.report !== null;
+  const shortfall = checked && staffing.shortfalls.length > 0;
+  const problems = checked && staffing.problems.length > 0;
 
   return (
     <>
@@ -49,8 +55,13 @@ export function ExportStep() {
         <h2>Export</h2>
         {shortfall && (
           <div className="alert error">
-            The last solve left sessions short-staffed — the roster will have gaps. Go back to Allocate and resolve the
-            shortfall first.
+            Some sessions are short-staffed, so the roster will have gaps. Go back to Allocate and fill them first.
+          </div>
+        )}
+        {problems && (
+          <div className="alert error">
+            Some duties need checking: {staffing.problems.slice(0, 3).join(' ')}
+            {staffing.problems.length > 3 ? ` And ${staffing.problems.length - 3} more.` : ''} See the Allocate step.
           </div>
         )}
         <p className="hint">
@@ -105,16 +116,16 @@ export function ExportStep() {
           The Excel versions are a name × exam-date grid: a ✓ on each duty day and a Total column at the end.
         </p>
         <div className="btn-row">
-          <button className="btn" onClick={() => void dl('backups')} disabled={!!busy || state.backups.length === 0}>
+          <button className="btn" onClick={() => void dl('backups')} disabled={!!busy || roster.backups.length === 0}>
             ⬇ Backup list, day-wise (.docx)
           </button>
-          <button className="btn" onClick={() => downloadBackupsXlsx(state, fileBase)} disabled={!!busy || state.backups.length === 0}>
+          <button className="btn" onClick={() => downloadBackupsXlsx(roster, fileBase)} disabled={!!busy || roster.backups.length === 0}>
             ⬇ Backup list (.xlsx)
           </button>
-          <button className="btn" onClick={() => void dl('slips')} disabled={!!busy || state.assignments.length === 0}>
+          <button className="btn" onClick={() => void dl('slips')} disabled={!!busy || roster.assignments.length === 0}>
             ⬇ Person-wise duty summary (.docx)
           </button>
-          <button className="btn" onClick={() => downloadDutySummaryXlsx(state, fileBase)} disabled={!!busy || state.assignments.length === 0}>
+          <button className="btn" onClick={() => downloadDutySummaryXlsx(roster, fileBase)} disabled={!!busy || roster.assignments.length === 0}>
             ⬇ Person-wise duty summary (.xlsx)
           </button>
           {busy && <span className="progress-note">{busy}</span>}

@@ -103,7 +103,11 @@ export function CalendarStep() {
                 className="btn small"
                 onClick={() => {
                   if (confirm(`Remove ${s.date} ${s.session}?`))
-                    update({ sessions: state.sessions.filter((x) => x.id !== s.id), report: null });
+                    update({
+                      sessions: state.sessions.filter((x) => x.id !== s.id),
+                      assignments: state.assignments.filter((a) => a.sessionId !== s.id),
+                      report: null,
+                    });
                 }}
               >
                 Remove
