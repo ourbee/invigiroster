@@ -3,6 +3,7 @@
  * https://github.com/ourbee
  */
 
+import { version } from '../package.json';
 import { useRef } from 'react';
 import { saveAs } from 'file-saver';
 import { StoreProvider, backupJson, readBackup, useStore } from './state/store';
@@ -146,7 +147,7 @@ function Shell() {
           Ritwik Balo
         </a>
         <br />
-        <span className="footer-copyright">© 2026 Ritwik Balo. All rights reserved.</span>
+        <span className="footer-copyright">© 2026 Ritwik Balo. All rights reserved. Version {version}</span>
       </p>
     </>
   );

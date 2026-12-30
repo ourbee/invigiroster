@@ -51,7 +51,8 @@ function groupRows(items: Item[]): Item[][] {
     cur.push(it);
   }
   if (cur.length) rows.push(cur);
-  return rows;
+  // Text on one line can sit a little higher or lower than its neighbour.
+  return rows.map((row) => row.sort((a, b) => a.x - b.x));
 }
 
 // pdf.js gives positioned fragments; regroup into lines by y coordinate so

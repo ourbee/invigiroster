@@ -19,18 +19,16 @@ export function normKey(name: string): string {
     .trim();
 }
 
+const capitalise = (s: string) => s.replace(/\p{L}+/gu, (w) => w[0].toUpperCase() + w.slice(1).toLowerCase());
+
+// "DR.SHEFALI RAO" and "Dr. SHEFALI RAO" → "Dr. Shefali Rao"
 export function cleanName(name: string): string {
   const t = name.replace(/\s+/g, ' ').trim();
-  // Preserve honorifics but fix ALL-CAPS shouting
-  if (t === t.toUpperCase() && t.length > 3) {
-    return t
-      .toLowerCase()
-      .split(' ')
-      .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w))
-      .join(' ')
-      .replace(/\bDr\b\.?/i, 'Dr.');
-  }
-  return t;
+  const title = t.match(TITLES)?.[0] ?? '';
+  const rest = t.slice(title.length);
+  const shouting = rest.length > 3 && rest === rest.toUpperCase();
+  const tidyTitle = capitalise(title).replace(/\./g, '. ').replace(/\bDr\b\.?/g, 'Dr.').replace(/\s+/g, ' ').trim();
+  return [tidyTitle, shouting ? capitalise(rest) : rest].filter(Boolean).join(' ');
 }
 
 // "Dr. Sunanda Mitra Roy" → "SMR". Dept disambiguation is appended by the

@@ -7,8 +7,15 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { ReactNode } from 'react';
 import type { AppState } from '../types';
 import { emptyState } from '../types';
+import { cleanName } from '../lib/normalize';
 
 const STORAGE_KEY = 'invigiroster-state-v1';
+
+// Names saved by earlier versions are tidied too.
+function restored(saved: Partial<AppState>): AppState {
+  const s = { ...emptyState(), ...saved };
+  return { ...s, teachers: s.teachers.map((t) => ({ ...t, name: cleanName(t.name) })) };
+}
 
 export const backupJson = (state: AppState) =>
   JSON.stringify({ app: 'invigiroster', exportedAt: new Date().toISOString(), state }, null, 2);
@@ -20,7 +27,7 @@ export function readBackup(text: string): AppState | null {
     const s = file.state;
     if (file.app !== 'invigiroster' || !s) return null;
     const lists = [s.teachers, s.sessions, s.assignments, s.backups, s.signatures, s.formDates, s.masterRows];
-    return lists.every(Array.isArray) && s.centre ? { ...emptyState(), ...s } : null;
+    return lists.every(Array.isArray) && s.centre ? restored(s) : null;
   } catch {
     return null;
   }
@@ -30,8 +37,7 @@ function load(): AppState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return emptyState();
-    const parsed = JSON.parse(raw) as Partial<AppState>;
-    return { ...emptyState(), ...parsed };
+    return restored(JSON.parse(raw) as Partial<AppState>);
   } catch {
     return emptyState();
   }

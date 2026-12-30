@@ -21,8 +21,11 @@ import {
 import type { AppState, Session } from '../types';
 import { dateSerial, invigilatorsNeeded, weekdayOf, sessionSortKey } from '../types';
 import { initialsDisplay } from './initials';
+import { subjectNames } from './subjects';
 
 const FONT = 'Times New Roman';
+const TEXT_WIDTH = 9026; // A4 less its margins, in twentieths of a point
+const COLUMNS = [24, 24, 11, 17, 24]; // roster table, percent; (WEDNESDAY) must fit the first
 
 function run(text: string, opts: { bold?: boolean; size?: number; underline?: boolean } = {}): TextRun {
   return new TextRun({
@@ -75,24 +78,24 @@ function sessionPage(state: AppState, s: Session, opts: SessionPageOpts, isLast:
     ? s.rooms.map((r) => ({
         roomId: r.id,
         roomNo: r.roomNo,
-        subjects: r.subjects.length ? r.subjects : s.subjects.map((x) => `${x.code} (${String(x.count).padStart(2, '0')})`),
+        subjects: r.subjects.length ? r.subjects : subjectNames(s.subjects),
         strength: r.strength,
       }))
     : [
         {
           roomId: '',
           roomNo: '',
-          subjects: s.subjects.map((x) => `${x.code} (${String(x.count).padStart(2, '0')})`),
+          subjects: subjectNames(s.subjects),
           strength: s.totalCandidates,
         },
       ];
 
   const header: Paragraph[] = [
     centered(`${state.centre.name.toUpperCase()}${state.centre.code ? ` (${state.centre.code})` : ''}`, { bold: true, size: 28 }),
-    centered(state.centre.address, { bold: true }),
+    ...(state.centre.address.trim() ? [centered(state.centre.address, { bold: true })] : []),
     centered(state.centre.examName, { bold: true }),
     new Paragraph({
-      tabStops: [{ type: 'right' as const, position: 9600 }],
+      tabStops: [{ type: 'right' as const, position: TEXT_WIDTH }],
       spacing: { after: 120 },
       children: [run('Invigilation and Exam-related Duties', { bold: true }), new TextRun({ text: `\tDate: ${issueStr}`, bold: true, font: FONT, size: 24 })],
     }),
@@ -105,7 +108,7 @@ function sessionPage(state: AppState, s: Session, opts: SessionPageOpts, isLast:
   const headRow = new TableRow({
     tableHeader: true,
     children: ['Date', 'Subject Code (Strength)', 'Room No.', 'Total No. of Candidates', 'Teaching Staff'].map((h, i) =>
-      cell([centered(h, { bold: true })], { width: [18, 26, 14, 16, 26][i] }),
+      cell([centered(h, { bold: true })], { width: COLUMNS[i] }),
     ),
   });
 
@@ -131,26 +134,32 @@ function sessionPage(state: AppState, s: Session, opts: SessionPageOpts, isLast:
 
   const table = new Table({
     width: { size: 100, type: WidthType.PERCENTAGE },
+    columnWidths: COLUMNS.map((c) => Math.round((c * TEXT_WIDTH) / 100)),
     rows: [headRow, ...bodyRows],
   });
 
   const after: (Paragraph | Table)[] = [];
 
+  const withInitials = (id: string) => {
+    const short = opts.initials.get(id)?.replace(/ \((.*)\)$/, ', $1'); // "AS (History)" → "AS, History"
+    return `${teacherById.get(id)?.name ?? '?'}${short ? ` (${short})` : ''}`;
+  };
+
   // Suggestion mode (no HallMap rooms): print the assigned pool by name.
   if (!s.rooms.length) {
     const pool = state.assignments
       .filter((a) => a.sessionId === s.id)
-      .map((a) => teacherById.get(a.teacherId)?.name ?? '?')
+      .map((a) => withInitials(a.teacherId))
       .join(', ');
     after.push(
-      para([run(`Invigilators for this session (${invigilatorsNeeded(s.totalCandidates || 0)} estimated from ${s.totalCandidates} candidates): `, { bold: true }), run(pool)], { after: 120 }),
+      para([run(`Invigilators for this session (${invigilatorsNeeded(s.totalCandidates || 0)} needed for ${s.totalCandidates} candidates): `, { bold: true }), run(pool)], { after: 120 }),
     );
   }
 
   if (opts.withBackups) {
     const bk = state.backups.find((b) => b.date === s.date);
-    const names = (bk?.teacherIds ?? []).map((id) => `${teacherById.get(id)?.name ?? '?'} (${opts.initials.get(id) ?? ''})`).join(', ');
-    after.push(para([run('Backup Invigilators (day): ', { bold: true }), run(names || '—')], { after: 120 }));
+    const names = (bk?.teacherIds ?? []).map(withInitials).join(', ');
+    after.push(para([run('Backup Invigilators for the day: ', { bold: true }), run(names || '—')], { after: 120 }));
   }
 
   // Signature block

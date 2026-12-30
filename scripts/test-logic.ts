@@ -13,7 +13,8 @@ import { emptyState, weekdayOf } from '../src/types';
 import { addLeave, setDay, statusOn } from '../src/lib/availability';
 import { initialsClashes } from '../src/lib/initials';
 import { mergeRooms, moveIntoRooms, mergeSessions, mergeTeachers, newSession } from '../src/lib/merge';
-import { autoInitials, normKey, normalizeWeekday } from '../src/lib/normalize';
+import { parseSubjects, subjectNames } from '../src/lib/subjects';
+import { autoInitials, cleanName, normKey, normalizeWeekday } from '../src/lib/normalize';
 import { cellToAvailability, dateFromHeader, parseAvailabilityGrids, parseAvailabilityWorkbook } from '../src/lib/parseAvailability';
 import { dutyTable, solve } from '../src/lib/solver';
 import { checkStaffing } from '../src/lib/staffing';
@@ -81,6 +82,18 @@ test('titles are removed without eating names', () => {
   const names = ['Mrinal Sen', 'Dripta Roy', 'Shriya Das', 'Dr. Mrinmoyee Pal', 'Dr.Shefali Mitra Rao', 'Prof. (Dr.) A Basu'];
   assert.deepEqual(names.slice(0, 5).map(autoInitials), ['MS', 'DR', 'SD', 'MP', 'SMR']);
   assert.equal(normKey('Smt. Mrinal  SEN'), normKey('Mrinal Sen'));
+});
+
+test('names are tidied for print', () => {
+  const typed = ['Dr. SHEFALI  RAO', 'Dr.Shefali Rao', 'DR SHEFALI RAO', 'S.K. DAS', "MAYA D'SOUZA", 'Prof. Dr. Maya Sen', 'Mrinal Sen'];
+  assert.deepEqual(typed.map(cleanName), ['Dr. Shefali Rao', 'Dr. Shefali Rao', 'Dr. Shefali Rao', 'S.K. Das', "Maya D'Souza", 'Prof. Dr. Maya Sen', 'Mrinal Sen']);
+});
+
+test('one subject code in B.A. and B.Sc. is told apart, and read from HallMap', () => {
+  const e = (code: string, family: string, count: number) => ({ code, family, count });
+  assert.deepEqual(subjectNames([e('MECO', '4Y B.A.', 19), e('MECO', '4Y B.Sc.', 1), e('MPHI', '3Y B.A.', 4)]), ['MECO B.A. (19)', 'MECO B.Sc. (01)', 'MPHI (04)']);
+  assert.deepEqual(subjectNames([e('MECO', '4Y B.A.', 2), e('MECO', '3Y B.A.', 1)]), ['MECO 4Y B.A. (02)', 'MECO 3Y B.A. (01)']);
+  assert.equal(parseSubjects('MPLS (18);  MECO B.Sc. (1); MECO Four Year B.A. (3); MN-2 (4);').length, 4);
 });
 
 test('real Excel dates, and CSV dates, are day first', () => {

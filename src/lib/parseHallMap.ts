@@ -3,6 +3,7 @@
  * https://github.com/ourbee
  */
 
+import { parseSubjects } from './subjects';
 import JSZip from 'jszip';
 import type { DateKey, RoomGroup, SessionName } from '../types';
 import { uid } from './normalize';
@@ -33,14 +34,6 @@ function parseSession(s: string): SessionName | '' {
   if (l.includes('afternoon')) return 'Afternoon';
   if (l.includes('evening')) return 'Evening';
   return '';
-}
-
-// "MPLS (18);  MSOC (4);" → ["MPLS (18)", "MSOC (4)"]
-function parseSubjects(s: string): string[] {
-  return s
-    .split(';')
-    .map((x) => x.replace(/\s+/g, ' ').trim())
-    .filter((x) => /^[A-Z]{2,6}\d?\s*\(\d+\)$/.test(x));
 }
 
 interface LabelledSheet {
@@ -104,11 +97,12 @@ async function parseDocx(data: ArrayBuffer): Promise<LabelledSheet[]> {
 }
 
 // --- PDF: labels and values land on the same reconstructed line ---
+const SUBJECTS = 'Subject(s) & Code(s)';
 const PDF_LABELS: [RegExp, string][] = [
   [/^Date\s*&\s*Day\b/i, 'Date & Day'],
   [/^Time\b/i, 'Time'],
   [/^Room\s*No\.?/i, 'Room No.'],
-  [/^Subject\(s\)\s*&\s*Code\(s\)/i, 'Subject(s) & Code(s)'],
+  [/^Subject\(s\)\s*&\s*Code\(s\)/i, SUBJECTS],
   [/^Total\s*Number\s*of\s*Students/i, 'Total Number of Students'],
 ];
 
@@ -116,8 +110,11 @@ async function parsePdf(data: ArrayBuffer): Promise<LabelledSheet[]> {
   const pages = await extractPdfText(data);
   const sheets: LabelledSheet[] = [];
   let cur: LabelledSheet = {};
+  let inSubjects = false; // a long list of subjects runs on to more lines
   for (const page of pages) {
     for (const line of page.lines) {
+      if (inSubjects && parseSubjects(line).length) cur[SUBJECTS] += ` ${line}`;
+      else inSubjects = false;
       for (const [re, label] of PDF_LABELS) {
         const m = line.match(re);
         if (m) {
@@ -127,6 +124,7 @@ async function parsePdf(data: ArrayBuffer): Promise<LabelledSheet[]> {
             cur = {};
           }
           cur[label] = line.slice(m[0].length).replace(/^[:\s]+/, '').trim();
+          inSubjects = label === SUBJECTS;
           break;
         }
       }
